@@ -1,0 +1,13 @@
+.env
+.env.*
+.runtime/
+.cache/
+.tools/
+.secrets/
+.venv/
+**/__pycache__/
+**/node_modules/
+**/dist/
+**/target/
+*.log
+.pytest_cache/

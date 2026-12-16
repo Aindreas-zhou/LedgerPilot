@@ -1,0 +1,5 @@
+7a9cdf674fc1703d6382f5f330b3d110ea1b512b51f1652846d9e4e8a588d766  .tools/maven.tgz
+c125a2ad6bfd25b6fdf92e3534a3facbf35180e05a054dcb84f68b63fc38227e  .tools/nginx.deb
+db23fc27acd8e3931a94a1bd0ce3f6c9cdac0f0f5fd2ff655529b35b858b4bbb  .tools/openjdk-21-jdk-headless.deb
+18d6aabaf7232290322d53afff075e412d93832253dd9fc2c769d5579362e9ba  .tools/openjdk-21-jre-headless.deb
+52128f9ed4c60b957d3fa2a7da31723862442987b578e7518db456c027e59a16  .tools/s3proxy.jar

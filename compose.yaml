@@ -1,0 +1,38 @@
+name: ledgerpilot
+services:
+  platform-db:
+    image: pgvector/pgvector:pg16
+    user: "${LP_UID}:${LP_GID}"
+    ports: ["127.0.0.1:18742:5432"]
+    environment:
+      POSTGRES_DB: ledgerpilot
+      POSTGRES_PASSWORD: ${LP_ADMIN}
+      PGDATA: /var/lib/postgresql/data/pgdata
+    volumes:
+      - ./.runtime/platform:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD","pg_isready","-U","postgres","-d","ledgerpilot"]
+      interval: 3s
+      timeout: 3s
+      retries: 15
+  source-db:
+    image: pgvector/pgvector:pg16
+    user: "${LP_UID}:${LP_GID}"
+    ports: ["127.0.0.1:18743:5432"]
+    environment:
+      POSTGRES_DB: sim_source
+      POSTGRES_PASSWORD: ${LP_SIM_ADMIN}
+      PGDATA: /var/lib/postgresql/data/pgdata
+    volumes:
+      - ./.runtime/source:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD","pg_isready","-U","postgres","-d","sim_source"]
+      interval: 3s
+      timeout: 3s
+      retries: 15
+
+networks:
+  default:
+    ipam:
+      config:
+        - subnet: 172.31.92.0/29

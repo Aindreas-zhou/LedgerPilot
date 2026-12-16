@@ -1,0 +1,43 @@
+server:
+  address: 127.0.0.1
+  port: 18740
+  error:
+    include-message: never
+  servlet:
+    session:
+      timeout: 60m
+      cookie:
+        same-site: strict
+        http-only: true
+spring:
+  datasource:
+    url: jdbc:postgresql://127.0.0.1:18742/ledgerpilot?currentSchema=app,public
+    username: lp_app
+    password: ${LP_DB}
+    hikari:
+      maximum-pool-size: 8
+  flyway:
+    default-schema: app
+  batch:
+    job:
+      enabled: false
+    jdbc:
+      initialize-schema: always
+  quartz:
+    properties:
+      org.quartz.threadPool.threadCount: 2
+  web:
+    resources:
+      static-locations: file:./web/dist/
+  servlet:
+    multipart:
+      max-file-size: 20MB
+      max-request-size: 21MB
+  jackson:
+    deserialization:
+      fail-on-unknown-properties: true
+logging:
+  level:
+    org.springframework.batch: WARN
+    org.quartz: WARN
+    org.springframework.web.servlet.mvc.method.annotation.ExceptionHandlerExceptionResolver: ERROR
