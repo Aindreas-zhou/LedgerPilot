@@ -4,7 +4,12 @@ LedgerPilot 仅处理合成样本。平台不连接真实银行系统，没有�
 
 ## 访问
 
-服务启动后，可在部署主机访问 [LedgerPilot](http://127.0.0.1:18745/)。
+服务启动后，可在部署主机访问 [LedgerPilot](http://127.0.0.1:18745/)。如需从 Windows 远程访问，在 PowerShell 中运行以下命令，输入已配置的 SSH 主机别名或“用户名@主机名”。保持会话打开，在本机浏览器访问同一地址。
+
+```powershell
+$destination = Read-Host "SSH 主机别名或用户名@主机名"
+ssh -o ExitOnForwardFailure=yes -N -L 127.0.0.1:18745:127.0.0.1:18745 $destination
+```
 
 模拟密码由项目生成并保存在服务器 `.secrets/users`。只能在受信任的服务器终端查看，禁止提交到代码库或截图分享。所有服务只绑定服务器回环地址。数据库由项目专用 Docker Compose 管理，其余进程由项目脚本管理。
 
