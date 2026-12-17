@@ -13,9 +13,12 @@ from agent.common.intent import plan
 from agent.common.models import EmbeddingRequest, IntentPayload, Payload, RerankRequest, Task
 from agent.knowledge.answer import AnswerRequest, generate
 from agent.conversation.reply import ReplyRequest, reply
+from agent.conversation.react import StepRequest, decide_step
+from agent.conversation.memory import Extraction, extract
 from agent.knowledge.embedding import MODEL_ID, encode
 from agent.knowledge import reranker
 from agent.investigation.graph import execute
+from agent.investigation.monitor import IncidentRequest, analyze
 
 
 def authenticate(x_internal: str = Header()):
@@ -50,6 +53,14 @@ app = FastAPI(
 )
 
 
+@app.post("/internal/v1/monitor/analyze")
+def monitor_analysis(payload: IncidentRequest):
+    result = analyze(payload)
+    if not result:
+        raise HTTPException(503, "业务异常分析暂不可用")
+    return result
+
+
 @app.post("/internal/v1/tasks")
 def investigate(task: Task):
     try:
@@ -82,6 +93,22 @@ def intent(payload: IntentPayload):
         [turn.model_dump() for turn in payload.recent],
     )
     return {**result, "model": MODEL if result["actions"] else None}
+
+
+@app.post("/internal/v1/memory/extract")
+def extract_memory(payload: Extraction):
+    result = extract(payload)
+    if result is None:
+        raise HTTPException(503, "记忆提取暂不可用")
+    return result
+
+
+@app.post("/internal/v1/conversation/step")
+def conversation_step(payload: StepRequest):
+    result = decide_step(payload)
+    if result is None:
+        raise HTTPException(503, "无法获得可核验的模型决策")
+    return result
 
 
 @app.post("/internal/v1/conversation/reply")

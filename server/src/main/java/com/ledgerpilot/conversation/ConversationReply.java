@@ -43,6 +43,8 @@ final class ConversationReply {
                   question,
                   "recent",
                   context.recent(),
+                  "memories",
+                  context.memories(),
                   "facts",
                   facts));
       String reply = result.path("reply").asText().strip();

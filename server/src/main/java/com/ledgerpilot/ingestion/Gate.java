@@ -16,8 +16,9 @@ final class Gate {
     var missing = new ArrayList<String>();
     var damaged = new ArrayList<String>();
     var pending = new ArrayList<String>();
+    boolean dual = items.values().stream().anyMatch(Packet::dual);
     for (var org : ORGS)
-      for (var source : List.of("CORE", "ACC", "GL")) {
+      for (var source : dual ? List.of("CORE", "LOAN", "GL") : List.of("CORE", "ACC", "GL")) {
         var key = source + "/" + org;
         var p = items.get(key);
         if (p == null || !p.complete()) missing.add(key);
@@ -28,6 +29,18 @@ final class Gate {
     var anchor = items.get("CORE/SZ");
     if (items.values().stream().anyMatch(p -> !p.scope().equals(anchor.scope())))
       return new Decision("BLOCKED_INPUT", List.of("SCOPE"));
+    if (dual) {
+      if (items.size() != 6
+          || items.values().stream()
+              .anyMatch(
+                  p ->
+                      !p.dual()
+                          || !p.day().equals(anchor.day())
+                          || p.revision() != anchor.revision()
+                          || p.depends() != anchor.revision()))
+        return new Decision("WAITING_DEPENDENCY", List.of("VERSION"));
+      return new Decision("READY", List.of());
+    }
     for (var org : ORGS) {
       Packet core = items.get("CORE/" + org),
           acc = items.get("ACC/" + org),
@@ -44,6 +57,23 @@ final class Gate {
 
   static Batch assemble(Map<String, Packet> values) {
     var core = values.get("CORE/SZ");
+    if (core.dual()) {
+      var events = combined(values, "events", Event.class);
+      var entries = combined(values, "entries", Entry.class);
+      var expected = combined(values, "expected", Allocation.class);
+      return new Batch(
+          core.day(),
+          events,
+          collect(values, "GL", "receives", Receive.class),
+          entries,
+          collect(values, "GL", "lines", Line.class),
+          expected,
+          collect(values, "GL", "actual", Allocation.class),
+          true,
+          true,
+          true,
+          true);
+    }
     var observed = core.observation();
     return new Batch(
         core.day(),
@@ -57,6 +87,12 @@ final class Gate {
         observed.historyCovered(),
         observed.pastDeadline(),
         observed.fresh());
+  }
+
+  private static <T> List<T> combined(Map<String, Packet> values, String field, Class<T> type) {
+    var result = collect(values, "CORE", field, type);
+    result.addAll(collect(values, "LOAN", field, type));
+    return result;
   }
 
   private static <T> List<T> collect(

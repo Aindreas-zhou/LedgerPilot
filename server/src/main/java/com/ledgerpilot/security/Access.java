@@ -47,6 +47,15 @@ public class Access {
     return canReadData() && !user().equals("U-HQ-SUM");
   }
 
+  public boolean canMonitor() {
+    return canReadDetail() || user().equals("U-OPS") || user().equals("U-SOURCE");
+  }
+
+  public String monitorOrg() {
+    if (!canMonitor()) throw Problem.denied();
+    return canReadDetail() ? org(user()) : "ALL";
+  }
+
   public void data() {
     if (!canReadData()) throw Problem.denied();
   }

@@ -4,7 +4,6 @@ import com.ledgerpilot.common.Problem;
 import com.ledgerpilot.knowledge.KnowledgeApi;
 import com.ledgerpilot.memory.MemoryApi;
 import java.util.regex.Pattern;
-import java.util.stream.Collectors;
 import org.springframework.stereotype.Service;
 
 /**
@@ -46,16 +45,6 @@ final class AssistantMemory {
     return "已保存为个人记忆草稿。请到「记忆与经验 → 个人记忆」核对并确认，确认后我可以引用。";
   }
 
-  String recall() {
-    var items = memory.confirmed();
-    if (items.isEmpty()) return "当前没有已确认的个人记忆。你可以记录工作习惯或个人经验，再到「记忆与经验」确认。";
-    return "我记得以下已确认的工作习惯和个人经验：\n"
-        + items.stream()
-            .limit(10)
-            .map(m -> "• " + m.title() + "：" + m.body().path("content").asText())
-            .collect(Collectors.joining("\n"));
-  }
-
   String share(String q) {
     var request = SHARED_REQUEST.matcher(q);
     if (!request.matches()) return "请提供一段准备共享的脱敏经验，例如“提交共享经验：先查接口接收，再核对重试记录”。";
@@ -72,7 +61,7 @@ final class AssistantMemory {
 
   boolean prefersBriefAnswers() {
     return memory.confirmed().stream()
-        .filter(m -> m.title().equals("工作习惯"))
+        .filter(m -> m.title().equals("工作习惯") || m.title().equals("回答详略"))
         .map(m -> m.body().path("content").asText())
         .anyMatch(
             s ->

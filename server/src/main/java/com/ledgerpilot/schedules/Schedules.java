@@ -11,6 +11,8 @@ import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.*;
 
+// Retired from the assistant workspace. Keep archived records intact.
+@org.springframework.context.annotation.Profile("legacy-personal")
 @RestController
 @RequestMapping("/api/v1/schedules")
 public class Schedules {

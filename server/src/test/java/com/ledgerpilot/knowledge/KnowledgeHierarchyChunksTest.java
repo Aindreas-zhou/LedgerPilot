@@ -7,6 +7,25 @@ import org.junit.jupiter.api.Test;
 
 class KnowledgeHierarchyChunksTest {
   @Test
+  void previewOpensRelevantClauseWithinParent() {
+    var first = new KnowledgeIndex.Evidence(1, "第一条", "考勤时间规定");
+    var second = new KnowledgeIndex.Evidence(2, "第二条", "差旅费报销应提交发票");
+    var hit =
+        new KnowledgeIndex.Hit(
+            UUID.randomUUID(),
+            "KNOWLEDGE",
+            2,
+            1,
+            "员工手册",
+            "第1至2条",
+            "父块",
+            "PARENT_CHILD",
+            List.of(first, second));
+    assertEquals(second, KnowledgeIndex.preview(hit, KnowledgeChunks.terms("报销差旅费用需要哪些材料")));
+    assertEquals(first, KnowledgeIndex.preview(hit, KnowledgeChunks.terms("打卡")));
+  }
+
+  @Test
   void preservesNumberedRuleContinuationsExceptionsAndSourceOffsets() {
     String doc =
         """

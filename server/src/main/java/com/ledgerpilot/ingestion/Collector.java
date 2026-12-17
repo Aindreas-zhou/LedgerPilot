@@ -96,6 +96,15 @@ public class Collector {
   }
 
   private void process(UUID id, List<Packet> rows) {
+    if (rows.getFirst().dual()) {
+      // A correction may arrive before collection of v1. Never collapse the original evidence.
+      var versions = new TreeMap<Integer, Map<String, Packet>>();
+      for (var p : rows)
+        versions.computeIfAbsent(p.revision(), n -> new TreeMap<>()).put(p.key(), p);
+      for (var version : versions.values())
+        publisher.accept(version.values().iterator().next(), version, "NONE");
+      return;
+    }
     var all = new TreeMap<String, Packet>();
     for (Packet p : rows) all.merge(p.key(), p, (a, b) -> a.revision() > b.revision() ? a : b);
     var seed = rows.getFirst();

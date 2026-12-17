@@ -1,144 +1,254 @@
 <script setup lang="ts">
-import { onMounted, ref, onUnmounted } from 'vue'
-import { api } from '../../common/http'
-import { useWorkspace } from '../../common/store'
-import Badge from '../../common/Badge.vue'
-const store = useWorkspace(),
-  scope = ref<any[]>([]),
-  day = ref('2026-12-14'),
-  scenario = ref('B0'),
-  busy = ref(false),
-  receipt = ref('')
-const options = {
-  B0: '正常交付',
-  F1: '同额重复与遗漏',
-  F1_PROOF: '重复与遗漏 · 双侧日志',
-  F1_RETRY: '仅有重试日志',
-  F1_LATE: '缺件后补齐并调查',
-  SWAP: '交换数据库与文件渠道',
-  VERIFY_OK: '双渠道一致',
-  VERIFY_BLOCK: '必需核查不一致',
-  VERIFY_HINT: '可选核查不一致',
-  PAIR_SWAP: '同额往来错配',
-  DIRECTION: '方向互换',
-  SPLIT: '合法分摊',
-  SPLIT_BAD: '分摊少一分',
-  PARTIAL_REFUND: '退费不足',
-  SAME_DAY: '当日全额冲正',
-  FAILED_FEE: '收费失败',
-  ZERO_FEE: '免手续费',
-  BAD_BOOKING: '失败交易仍入账',
-  MISSING_HISTORY: '历史覆盖不足',
-  PENDING_POST: '过账未到期',
-  STALE_POST: '过账观测缺失',
-  DUP_ROW: '重复物理主键',
-  MISSING: '广州行总账未到',
-  DAMAGED: '接口文件控制数错误',
-  OMISSION: '单笔接收遗漏',
-  WRONG_ACCOUNT: '会计科目错配',
-  PEER: '往来对手不匹配',
-  UNBALANCED: '借贷不平',
-  REF_DUP: '来源重复引用',
-  REF_TARGET: '凭证引用错位',
-  NO_ANCHOR: '缺少独立来源证据',
-  UNPOSTED: '总账未过账',
-  REVERSAL: '跨日全额冲正',
-  NO_REFUND: '冲正未退费',
-  DUP_REVERSAL: '重复冲正',
-  GL_AMOUNT: '总账多一分',
-}
-let timer: number
-async function load() {
-  scope.value = await api('simulations')
-}
-async function generate(code: string, parent?: any) {
-  busy.value = true
-  try {
-    const res = await api('simulations', {
-      scenario: code,
-      bizDay: parent?.day || day.value,
-      parentRef: parent?.id,
-    })
-    receipt.value = '模拟来源已交付 · ' + res.id.slice(0, 8) + '，等待平台自动采集。'
-    await load()
-  } finally {
-    busy.value = false
+import { ref, onMounted, onUnmounted } from "vue";
+import { api } from "../../common/http";
+import { useWorkspace } from "../../common/store";
+import Badge from "../../common/Badge.vue";
+const store = useWorkspace();
+const options: Record<string, string> = {
+  DUAL_OK: "正常业务",
+  DUAL_MIX: "综合异常 · 日间三项及日终过账超期",
+  DUAL_FAILURE: "日间 · 核心业务处理失败",
+  DUAL_UNSENT: "日间 · 贷款分录漏发",
+  DUAL_REPEAT: "日间 · 核心分录重复发送",
+  DUAL_DELAY: "日间 · 总账延迟接收贷款分录",
+  DUAL_REJECT: "日间 · 总账拒收贷款分录",
+  DUAL_BATCH: "日终 · 核心批次失败",
+  DUAL_MISSING: "日终 · 贷款清单缺失",
+  DUAL_UNBALANCED: "日终 · 贷款分录借贷不平",
+  DUAL_RECEIPT: "日终 · 总账接收遗漏",
+  DUAL_POST: "日终 · 总账未过账",
+  DUAL_AMOUNT: "日终 · 总账金额差异",
+};
+const day = ref(
+  new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Shanghai" }).format(
+    new Date(),
+  ),
+);
+const scenario = ref("DUAL_OK"),
+  pending = ref(""),
+  receipt = ref(""),
+  rows = ref<any[]>([]);
+const file = ref<File>(),
+  parent = ref<any>(),
+  picker = ref<HTMLInputElement>(),
+  error = ref("");
+function choose(row?: any) {
+  if (pending.value) return;
+  parent.value = row;
+  file.value = undefined;
+  error.value = receipt.value = "";
+  if (picker.value) {
+    picker.value.value = "";
+    picker.value.click();
   }
 }
-onMounted(async () => {
-  await load()
-  timer = window.setInterval(load, 6000)
-})
-onUnmounted(() => clearInterval(timer))
+function selected(event: Event) {
+  file.value = (event.target as HTMLInputElement).files?.[0];
+  if (
+    file.value &&
+    (!/\.xlsx$/i.test(file.value.name) || file.value.size > 2097152)
+  ) {
+    error.value = "请选择 2 MiB 以内的 XLSX 工作簿。";
+    file.value = undefined;
+  }
+}
+async function upload() {
+  if (!file.value || pending.value) return;
+  pending.value = "upload";
+  error.value = receipt.value = "";
+  try {
+    const form = new FormData();
+    form.append("file", file.value);
+    if (parent.value) {
+      form.append("parentRef", parent.value.id);
+      form.append("version", String(parent.value.delivered));
+    }
+    const res = await api("simulations/workbook", form);
+    receipt.value =
+      "已交付 " +
+      res.id.slice(0, 8) +
+      " · v" +
+      res.revision +
+      "。系统将自动采集、核对并分析异常。";
+    file.value = undefined;
+    parent.value = undefined;
+    await load();
+  } catch (e) {
+    error.value = e instanceof Error ? e.message : "导入失败，请检查文件。";
+  } finally {
+    pending.value = "";
+  }
+}
+let timer: number;
+async function load() {
+  rows.value = (await api<any[]>("simulations")).filter((s) =>
+    s.scenario.startsWith("DUAL_"),
+  );
+}
+async function generate(parent?: any) {
+  if (pending.value) return;
+  pending.value = parent?.id || "new";
+  try {
+    const res = await api("simulations", {
+      scenario: parent ? "DUAL_FIX" : scenario.value,
+      bizDay: parent?.day || day.value,
+      parentRef: parent?.id,
+    });
+    receipt.value =
+      "已交付 " +
+      res.id.slice(0, 8) +
+      " · v" +
+      res.revision +
+      "，平台将自动采集。请用业务账号查看运行监测。";
+    await load();
+  } finally {
+    pending.value = "";
+  }
+}
+onMounted(() => {
+  void load();
+  timer = window.setInterval(load, 5000);
+});
+onUnmounted(() => clearInterval(timer));
 </script>
 <template>
   <div class="stack">
+    <section class="banner">
+      <h2>核心系统 + 贷款系统 → 总账系统</h2>
+      <p>
+        一次演练包含日间 15:00 和次日 01:00
+        的观测。更正交付仅生成新版模拟数据，系统自动复对。
+      </p>
+    </section>
     <section class="card stack" v-if="store.who === 'SIM'">
-      <h2>生成模拟交付</h2>
-      <p class="muted">仅生成隔离来源数据。平台自动判定全机构完整性，无人工核对或重算入口。</p>
+      <h2>导入三系统工作簿</h2>
+      <p class="muted">
+        一次选择一份
+        XLSX，业务日取自「演练说明」B2。仅上传模拟数据，异常证据将用于 AI 分析。
+      </p>
+      <input
+        type="file"
+        hidden
+        ref="picker"
+        accept=".xlsx"
+        @change="selected"
+        aria-label="三系统演练文件"
+      />
       <div class="row">
-        <input type="date" v-model="day" /><select class="grow" v-model="scenario">
-          <option v-for="(name, k) in options" :key="k" :value="k">{{ k }} · {{ name }}</option>
-        </select>
-        <button class="primary" @click="generate(scenario)" :disabled="busy">生成演练场景</button>
+        <button class="primary" :disabled="!!pending" @click="choose()">
+          选择 Excel 新建演练
+        </button>
+        <small>同批复对请在下方原演练行选择「上传更正」。</small>
       </div>
-      <small v-if="receipt">{{ receipt }}</small>
+      <div v-if="file" class="inset stack">
+        <strong>{{
+          parent
+            ? "更正 " +
+              parent.day +
+              " · " +
+              parent.id.slice(0, 8) +
+              " · v" +
+              parent.delivered
+            : "新建独立演练"
+        }}</strong>
+        <div class="row">
+          <span class="grow">{{ file.name }}</span>
+          <button class="primary" :disabled="!!pending" @click="upload">
+            {{
+              pending === "upload"
+                ? "正在校验…"
+                : parent
+                  ? "确认上传更正"
+                  : "确认导入"
+            }}
+          </button>
+          <button
+            :disabled="!!pending"
+            @click="
+              file = undefined;
+              parent = undefined;
+              error = '';
+            "
+          >
+            取消
+          </button>
+        </div>
+      </div>
+      <p v-if="error" role="alert" style="color: #a23c26">{{ error }}</p>
+      <p v-if="receipt" class="inset" role="status">{{ receipt }}</p>
+    </section>
+    <section class="card stack" v-if="store.who === 'SIM'">
+      <h2>生成预置场景</h2>
+      <div class="row">
+        <input aria-label="业务日" type="date" v-model="day" />
+        <select aria-label="演练场景" class="grow" v-model="scenario">
+          <option v-for="(name, id) in options" :key="id" :value="id">
+            {{ name }}
+          </option>
+        </select>
+        <button
+          class="primary"
+          :disabled="!day || !!pending"
+          @click="generate()"
+        >
+          生成演练场景
+        </button>
+      </div>
+      <small
+        >核心系统处理行内转账、手续费和全额冲正。贷款系统处理放款、还本和付息。两套系统分别发送会计分录。</small
+      >
     </section>
     <section class="card scroll">
-      <table>
+      <h2 class="tabletitle">演练记录</h2>
+      <table v-if="rows.length">
         <thead>
           <tr>
-            <th>演练域</th>
-            <th>场景</th>
             <th>业务日</th>
-            <th>状态</th>
+            <th>演练编号</th>
+            <th>场景</th>
+            <th>日终对账</th>
             <th>来源操作</th>
           </tr>
         </thead>
         <tbody>
-          <tr v-for="r in scope" :key="r.id">
-            <td>{{ r.id.slice(0, 8) }}</td>
-            <td>{{ r.scenario }}</td>
-            <td>{{ r.day }}</td>
-            <td><Badge :value="r.state" /></td>
+          <tr v-for="s in rows" :key="s.id">
+            <td>{{ s.day }}</td>
+            <td>{{ s.id.slice(0, 8) }}</td>
             <td>
-              <template v-if="store.who === 'SIM' && r.revision < 2"
+              {{
+                s.scenario.startsWith("DUAL_XLSX_")
+                  ? "Excel · " +
+                    (options[s.scenario.replace("DUAL_XLSX_", "DUAL_")] ||
+                      "自定义数据")
+                  : options[s.scenario]
+              }}
+              <small> · v{{ s.delivered || 1 }}</small>
+            </td>
+            <td><Badge :value="s.state" /></td>
+            <td>
+              <template v-if="s.scenario.startsWith('DUAL_XLSX_')"
                 ><button
-                  v-if="['MISSING', 'F1_LATE'].includes(r.scenario) && !r.revision"
-                  :disabled="busy"
-                  @click="generate('LATE', r)"
+                  v-if="store.who === 'SIM' && s.delivered"
+                  :disabled="!!pending"
+                  @click="choose(s)"
                 >
-                  补交缺件
-                </button>
-                <button
-                  v-if="r.scenario.startsWith('F1') && r.state === 'WAITING_DEPENDENCY'"
-                  :disabled="busy"
-                  @click="generate('LATE_GL', r)"
-                >
-                  补交总账 v2
-                </button>
-                <button
-                  v-else-if="r.scenario.startsWith('F1') && r.revision === 1"
-                  :disabled="busy"
-                  @click="generate('WAIT_GL', r)"
-                >
-                  先交更正接口
-                </button>
-                <button
-                  v-if="
-                    (r.scenario.startsWith('F1') && r.revision === 1 && r.state === 'PUBLISHED') ||
-                    r.scenario === 'DAMAGED'
-                  "
-                  :disabled="busy"
-                  @click="generate('F2', r)"
-                >
-                  生成更正交付
-                </button></template
+                  上传更正</button
+                ><span v-else>—</span></template
               >
+              <span v-else-if="s.revision === 2">已更正 · v2</span>
+              <button
+                v-else-if="store.who === 'SIM' && s.scenario !== 'DUAL_OK'"
+                :disabled="!!pending"
+                @click="generate(s)"
+              >
+                生成更正交付
+              </button>
+              <span v-else>—</span>
             </td>
           </tr>
         </tbody>
       </table>
+      <p class="empty" v-else>尚无演练记录</p>
     </section>
   </div>
 </template>

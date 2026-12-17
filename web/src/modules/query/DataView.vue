@@ -1,159 +1,172 @@
 <script setup lang="ts">
-import { onMounted, onUnmounted, ref, watch, nextTick, computed } from 'vue'
-import * as ec from 'echarts/core'
-import { BarChart } from 'echarts/charts'
-import { CanvasRenderer } from 'echarts/renderers'
-import { GridComponent, TooltipComponent } from 'echarts/components'
-import { api, download } from '../../common/http'
-import { amount, label } from '../../common/format'
-import { useWorkspace } from '../../common/store'
-ec.use([BarChart, CanvasRenderer, GridComponent, TooltipComponent])
+import { onMounted, onUnmounted, ref, watch, nextTick, computed } from "vue";
+import * as ec from "echarts/core";
+import { BarChart } from "echarts/charts";
+import { CanvasRenderer } from "echarts/renderers";
+import { GridComponent, TooltipComponent } from "echarts/components";
+import { api, download } from "../../common/http";
+import { amount, label } from "../../common/format";
+import { useWorkspace } from "../../common/store";
+ec.use([BarChart, CanvasRenderer, GridComponent, TooltipComponent]);
 const store = useWorkspace(),
-  object = ref('CORE'),
-  key = ref(''),
+  object = ref("CORE"),
+  key = ref(""),
   rows = ref<any[]>([]),
   chain = ref<any>(),
-  chart = ref<HTMLElement>()
-const metric = ref('OUT_PRINCIPAL'),
+  chart = ref<HTMLElement>();
+const metric = ref("OUT_PRINCIPAL"),
   org = ref(store.session!.org),
-  result = ref<any>()
+  result = ref<any>();
 const metrics = {
-  OUT_PRINCIPAL: '转出本金',
-  IN_PRINCIPAL: '转入本金',
-  NET_PRINCIPAL: '净本金',
-  FEE_GROSS: '收费总额',
-  FEE_RETURN: '退费总额',
-  FEE_NET: '净手续费',
-  GL_POSTED_CREDIT: '总账已过账贷方发生额',
-  TX_DIFF_RATE: '交易差异率',
-}
+  OUT_PRINCIPAL: "转出本金",
+  IN_PRINCIPAL: "转入本金",
+  NET_PRINCIPAL: "净本金",
+  FEE_GROSS: "收费总额",
+  FEE_RETURN: "退费总额",
+  FEE_NET: "净手续费",
+  GL_POSTED_CREDIT: "总账已过账贷方发生额",
+  TX_DIFF_RATE: "交易差异率",
+};
 const compare = ref<any>(),
-  period = ref('DAY'),
-  base = ref(''),
-  bars = ref<number[]>([])
-let generation = 0
+  period = ref("DAY"),
+  base = ref(""),
+  bars = ref<number[]>([]);
+let generation = 0;
 async function comparison() {
-  const generationId = generation
-  const data = await api('queries/comparison', {
+  const generationId = generation;
+  const data = await api("queries/comparison", {
     snapshotId: store.selected,
     org: org.value,
     metricCode: metric.value,
     period: period.value,
     baseId: base.value || null,
-  })
-  if (generationId === generation) compare.value = data
+  });
+  if (generationId === generation) compare.value = data;
 }
-let plot: ec.ECharts | undefined
-const isAnalysis = computed(() => store.page === 'analysis')
-const account = ref(''),
-  side = ref(''),
-  minimum = ref(''),
-  maximum = ref(''),
-  day = ref(''),
+let plot: ec.ECharts | undefined;
+const isAnalysis = computed(() => store.page === "analysis");
+const account = ref(""),
+  side = ref(""),
+  minimum = ref(""),
+  maximum = ref(""),
+  day = ref(""),
   favorites = ref<any[]>([]),
-  chosen = ref('')
+  chosen = ref("");
 const selection = computed(() => ({
   org: org.value,
   key: key.value.trim(),
   filter: {
-    account: (['ACC', 'GL'].includes(object.value) && account.value) || null,
-    side: (['ACC', 'GL'].includes(object.value) && side.value) || null,
-    minFen: object.value === 'RECEIVE' ? null : minimum.value || null,
-    maxFen: object.value === 'RECEIVE' ? null : maximum.value || null,
-    day: object.value === 'RECEIVE' ? null : day.value || null,
+    account: (["ACC", "GL"].includes(object.value) && account.value) || null,
+    side: (["ACC", "GL"].includes(object.value) && side.value) || null,
+    minFen: object.value === "RECEIVE" ? null : minimum.value || null,
+    maxFen: object.value === "RECEIVE" ? null : maximum.value || null,
+    day: object.value === "RECEIVE" ? null : day.value || null,
   },
-}))
-const applied = ref('')
+}));
+const applied = ref("");
 async function fetchFavorites() {
-  favorites.value = await api('queries/favorites')
+  favorites.value = await api("queries/favorites");
 }
 onMounted(() => {
-  if (!isAnalysis.value) fetchFavorites()
-})
+  if (!isAnalysis.value) fetchFavorites();
+});
 async function save() {
-  const title = window.prompt('保存筛选条件名称')
-  if (!title?.trim()) return
-  const res = await api('queries/favorites', { title, objectCode: object.value, ...selection.value })
-  await fetchFavorites()
-  chosen.value = res.id
+  const title = window.prompt("保存筛选条件名称");
+  if (!title?.trim()) return;
+  const res = await api("queries/favorites", {
+    title,
+    objectCode: object.value,
+    ...selection.value,
+  });
+  await fetchFavorites();
+  chosen.value = res.id;
 }
 async function forget() {
-  await api('queries/favorites/' + chosen.value, undefined, 'DELETE')
-  chosen.value = ''
-  await fetchFavorites()
+  await api("queries/favorites/" + chosen.value, undefined, "DELETE");
+  chosen.value = "";
+  await fetchFavorites();
 }
 async function restore() {
-  const plan = favorites.value.find((i) => i.id === chosen.value)?.body.plan
-  object.value = plan?.objectCode || 'CORE'
-  key.value = plan?.key || ''
-  org.value = plan?.org || store.session!.org
-  account.value = plan?.filter?.account || ''
-  side.value = plan?.filter?.side || ''
-  day.value = plan?.filter?.day || ''
-  minimum.value = plan?.filter?.minFen?.toString() || ''
-  maximum.value = plan?.filter?.maxFen?.toString() || ''
-  await nextTick()
-  await load()
+  const plan = favorites.value.find((i) => i.id === chosen.value)?.body.plan;
+  object.value = plan?.objectCode || "CORE";
+  key.value = plan?.key || "";
+  org.value = plan?.org || store.session!.org;
+  account.value = plan?.filter?.account || "";
+  side.value = plan?.filter?.side || "";
+  day.value = plan?.filter?.day || "";
+  minimum.value = plan?.filter?.minFen?.toString() || "";
+  maximum.value = plan?.filter?.maxFen?.toString() || "";
+  await nextTick();
+  await load();
 }
 async function load() {
-  if (!store.selected) return
-  const token = ++generation
-  chain.value = null
-  compare.value = null
-  result.value = null
-  base.value = ''
-  const criteria = JSON.stringify(selection.value)
-  applied.value = ''
-  rows.value = []
-  const q = await api('queries', {
+  if (!store.selected) return;
+  const token = ++generation;
+  chain.value = null;
+  compare.value = null;
+  result.value = null;
+  base.value = "";
+  const criteria = JSON.stringify(selection.value);
+  applied.value = "";
+  rows.value = [];
+  const q = await api("queries", {
     snapshotId: store.selected,
     org: org.value,
     ...(isAnalysis.value
       ? { metricCode: metric.value }
       : { objectCode: object.value, ...selection.value }),
-  })
-  if (token !== generation) return
+  });
+  if (token !== generation) return;
   if (isAnalysis.value) {
-    result.value = q
+    result.value = q;
     const values = await Promise.all(
-      ['OUT_PRINCIPAL', 'IN_PRINCIPAL', 'FEE_NET'].map((metricCode) =>
-        api('queries', { snapshotId: store.selected, org: org.value, metricCode }),
+      ["OUT_PRINCIPAL", "IN_PRINCIPAL", "FEE_NET"].map((metricCode) =>
+        api("queries", {
+          snapshotId: store.selected,
+          org: org.value,
+          metricCode,
+        }),
       ),
-    )
-    if (token !== generation) return
-    bars.value = values.map((v) => Number(v.value) / 100)
-    await nextTick()
-    paint()
+    );
+    if (token !== generation) return;
+    bars.value = values.map((v) => Number(v.value) / 100);
+    await nextTick();
+    paint();
   } else {
-    rows.value = q
-    applied.value = criteria
+    rows.value = q;
+    applied.value = criteria;
   }
 }
 function paint() {
-  if (!chart.value || !store.run) return
-  plot = plot || ec.init(chart.value)
+  if (!chart.value || !store.run) return;
+  plot = plot || ec.init(chart.value);
   plot.setOption({
-    tooltip: { trigger: 'axis' },
+    tooltip: { trigger: "axis" },
     grid: { left: 60, top: 22, right: 12, bottom: 30 },
-    xAxis: { type: 'category', data: ['转出本金', '转入本金', '手续费净额'] },
-    yAxis: { type: 'value', name: '元' },
+    xAxis: { type: "category", data: ["转出本金", "转入本金", "手续费净额"] },
+    yAxis: { type: "value", name: "元" },
     series: [
       {
-        type: 'bar',
+        type: "bar",
         barWidth: 44,
-        itemStyle: { color: '#118778', borderRadius: [5, 5, 0, 0] },
+        itemStyle: { color: "#118778", borderRadius: [5, 5, 0, 0] },
         data: bars.value,
       },
     ],
-  })
+  });
 }
 async function trace(kind: string, id: string) {
   chain.value = await api(
-    'trace/' + kind + '/' + encodeURIComponent(id) + '?snapshotId=' + store.selected,
-  )
+    "trace/" +
+      kind +
+      "/" +
+      encodeURIComponent(id) +
+      "?snapshotId=" +
+      store.selected,
+  );
 }
-watch([() => store.selected, object, metric, org], load, { immediate: true })
-onUnmounted(() => plot?.dispose())
+watch([() => store.selected, object, metric, org], load, { immediate: true });
+onUnmounted(() => plot?.dispose());
 </script>
 <template>
   <div v-if="store.run" class="stack">
@@ -163,7 +176,9 @@ onUnmounted(() => plot?.dispose())
           <h2>授权范围内的指标</h2>
           <div class="row">
             <select v-model="metric">
-              <option v-for="(v, k) in metrics" :key="k" :value="k">{{ v }}</option>
+              <option v-for="(v, k) in metrics" :key="k" :value="k">
+                {{ v }}
+              </option>
             </select>
             <select v-if="store.session?.org === 'ALL'" v-model="org">
               <option value="ALL">全行</option>
@@ -173,28 +188,37 @@ onUnmounted(() => plot?.dispose())
           </div>
           <div v-if="result">
             <div class="metric">
-              {{ result.unit === '分' ? amount(result.value) + ' 元' : result.value }}
+              {{
+                result.unit === "分"
+                  ? amount(result.value) + " 元"
+                  : result.value
+              }}
             </div>
             <p v-if="result.denominator !== undefined">
               {{ result.numerator }} / {{ result.denominator }} 笔
             </p>
           </div>
-          <p class="muted">指标 S1 · 按业务日及机构归属计算。跨行内部往来不计入转账本金。</p>
+          <p class="muted">
+            指标 S1 · 按业务日及机构归属计算。跨行内部往来不计入转账本金。
+          </p>
         </div>
         <div class="card">
           <h2>当前快照 · {{ label(org) }}（元）</h2>
           <div class="chart" ref="chart"></div>
         </div>
       </div>
-      <section v-if="!['GL_POSTED_CREDIT', 'TX_DIFF_RATE'].includes(metric)" class="card stack">
+      <section
+        v-if="!['GL_POSTED_CREDIT', 'TX_DIFF_RATE'].includes(metric)"
+        class="card stack"
+      >
         <h2>期间对比</h2>
         <div class="row">
           <select
             v-model="period"
             @change="
               () => {
-                compare = null
-                base = ''
+                compare = null;
+                base = '';
               }
             "
           >
@@ -215,8 +239,10 @@ onUnmounted(() => plot?.dispose())
           <button @click="comparison">对比</button>
         </div>
         <p v-if="compare">
-          基期 {{ compare.expectedBaseDay }} · {{ amount(compare.base) }} 元　差额
-          {{ amount(compare.delta) }} 元　{{ compare.growth || compare.reason }}
+          基期 {{ compare.expectedBaseDay }} ·
+          {{ amount(compare.base) }} 元　差额 {{ amount(compare.delta) }} 元　{{
+            compare.growth || compare.reason
+          }}
         </p>
       </section></template
     >
@@ -225,7 +251,8 @@ onUnmounted(() => plot?.dispose())
         <div class="row">
           <select v-model="object">
             <option value="CORE">核心事件</option>
-            <option value="RECEIVE">接口接收</option>
+            <option value="LOAN">贷款事件</option>
+            <option value="RECEIVE">总账接收</option>
             <option value="ACC">会计分录</option>
             <option value="GL">总账凭证行</option>
           </select>
@@ -254,6 +281,8 @@ onUnmounted(() => plot?.dispose())
               <option>DEP</option>
               <option>DUE</option>
               <option>FEE</option>
+              <option>LOAN</option>
+              <option>INTEREST</option>
             </select>
             <select v-model="side">
               <option value="">全部方向</option>
@@ -262,7 +291,10 @@ onUnmounted(() => plot?.dispose())
             </select></template
           >
           <template v-if="object !== 'RECEIVE'"
-            ><input type="date" aria-label="业务日或会计日" v-model="day" /><input
+            ><input
+              type="date"
+              aria-label="业务日或会计日"
+              v-model="day" /><input
               v-model="minimum"
               placeholder="最低金额（分）"
               inputmode="numeric" /><input
@@ -274,20 +306,26 @@ onUnmounted(() => plot?.dispose())
         <div class="row">
           <select v-model="chosen" @change="restore">
             <option value="">选择已保存条件</option>
-            <option v-for="f in favorites" :key="f.id" :value="f.id">{{ f.title }}</option>
+            <option v-for="f in favorites" :key="f.id" :value="f.id">
+              {{ f.title }}
+            </option>
           </select>
-          <button @click="save">保存条件</button><button v-if="chosen" @click="forget">删除条件</button
+          <button @click="save">保存条件</button
+          ><button v-if="chosen" @click="forget">删除条件</button
           ><button
             @click="
               () => {
-                chosen = ''
-                restore()
+                chosen = '';
+                restore();
               }
             "
           >
             重置</button
-          ><small v-if="applied !== JSON.stringify(selection)">请查询以更新结果</small
-          ><small v-else-if="rows.length === 100">仅显示前 100 条，导出最多 10,000 条。</small>
+          ><small v-if="applied !== JSON.stringify(selection)"
+            >请查询以更新结果</small
+          ><small v-else-if="rows.length === 100"
+            >仅显示前 100 条，导出最多 10,000 条。</small
+          >
         </div>
         <div class="scroll">
           <table>
@@ -310,9 +348,11 @@ onUnmounted(() => plot?.dispose())
                 <td>{{ label(r.state || r.status || r.bucket?.side) }}</td>
                 <td>
                   <button
-                    v-if="object === 'CORE' || object === 'GL'"
+                    v-if="['CORE', 'LOAN', 'GL'].includes(object)"
                     class="link"
-                    @click="trace(object === 'CORE' ? 'event' : 'line', r.token || r.id)"
+                    @click="
+                      trace(object === 'GL' ? 'line' : 'event', r.token || r.id)
+                    "
                   >
                     查看链路
                   </button>
@@ -331,8 +371,8 @@ onUnmounted(() => plot?.dispose())
         <div
           class="list-row"
           v-for="(name, k) in {
-            events: '核心事件',
-            receives: '接口接收',
+            events: '业务事件',
+            receives: '总账接收',
             entries: '会计分录',
             references: '分摊记录',
             lines: '总账凭证行',
@@ -342,7 +382,7 @@ onUnmounted(() => plot?.dispose())
           <strong style="width: 100px">{{ name }}</strong>
           <div class="row">
             <span v-for="node in chain[k]" :key="node.id" class="step"
-              >{{ node.id }} {{ node.bucket?.account || '' }}</span
+              >{{ node.id }} {{ node.bucket?.account || "" }}</span
             ><small v-if="!chain[k]?.length">无可见记录</small>
           </div>
         </div>

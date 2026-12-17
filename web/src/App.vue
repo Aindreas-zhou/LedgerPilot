@@ -1,37 +1,33 @@
 <script setup lang="ts">
 import { ref, onMounted, computed, onErrorCaptured } from "vue";
 import {
-  House,
-  DataAnalysis,
-  Connection,
   ChatDotRound,
   Files,
   Reading,
   Collection,
-  Clock,
   Monitor,
   Bell,
   DocumentChecked,
   SwitchButton,
   Refresh,
   Operation,
-  Search,
   User,
+  ArrowLeft,
 } from "@element-plus/icons-vue";
 import { useWorkspace } from "./common/store";
 import { label, notifyError } from "./common/format";
 import Login from "./modules/auth/Login.vue";
-import Overview from "./modules/overview/Overview.vue";
 import Reconcile from "./modules/reconciliation/Reconcile.vue";
 import MonitorView from "./modules/monitor/Monitor.vue";
-import DataView from "./modules/query/DataView.vue";
 import Assistant from "./modules/assistant/Assistant.vue";
 import Knowledge from "./modules/knowledge/Knowledge.vue";
-import Personal from "./modules/personal/Personal.vue";
+import Memory from "./modules/memory/Memory.vue";
 import FilesView from "./modules/files/FilesView.vue";
 import WorkbookReview from "./modules/files/WorkbookReview.vue";
 import Admin from "./modules/admin/Admin.vue";
 import Sim from "./modules/simulation/Sim.vue";
+import Notices from "./modules/personal/Personal.vue";
+
 const store = useWorkspace(),
   ready = ref(false),
   version = ref(0);
@@ -39,58 +35,55 @@ onErrorCaptured((e) => {
   notifyError(e);
   return false;
 });
-const pages = [
-  ["overview", "业务总览", House, Overview],
-  ["assistant", "智能助手", ChatDotRound, Assistant],
-  ["monitor", "运行监测", Monitor, MonitorView],
-  ["recon", "账务核对", DocumentChecked, Reconcile],
-  ["query", "数据追溯", Connection, DataView],
-  ["analysis", "指标分析", DataAnalysis, DataView],
-  ["investigate", "异常调查", Search, Reconcile],
-  ["knowledge", "企业知识", Reading, Knowledge],
-  ["memory", "记忆与经验", Collection, Knowledge],
-  ["reports", "报告中心", Files, Personal],
-  ["tasks", "个人任务", Clock, Personal],
-  ["files", "文件分析", Files, FilesView],
-  ["sim", "模拟演练", Operation, Sim],
-  ["catalog", "数据目录", Collection, Admin],
-  ["workbook-review", "表格识别复核", DocumentChecked, WorkbookReview],
-  ["permissions", "权限管理", User, Admin],
-  ["audit", "安全审计", DocumentChecked, Admin],
-  ["notices", "消息中心", Bell, Personal],
+
+// Keep business navigation separate from role-specific administration and linked evidence.
+const mainPages = computed(
+  () =>
+    [
+      ["assistant", "AI 智能问答", ChatDotRound, Assistant, true],
+      ["monitor", "业务系统运行监测", Monitor, MonitorView, store.canMonitor],
+      [
+        "knowledge",
+        "企业知识库",
+        Reading,
+        Knowledge,
+        store.detail || ["KB", "KB-REVIEW"].includes(store.who),
+      ],
+      ["memory", "长期记忆与经验学习", Collection, Memory, true],
+    ] as const,
+);
+const tools = [
+  ["sim", "模拟演练", Operation, Sim, ["SIM", "EXAM"]],
+  ["files", "知识文件导入", Files, FilesView, ["KB"]],
+  ["catalog", "数据目录", Collection, Admin, ["DATA", "REVIEW"]],
+  [
+    "workbook-review",
+    "表格识别复核",
+    DocumentChecked,
+    WorkbookReview,
+    ["DATA"],
+  ],
+  ["permissions", "权限管理", User, Admin, ["AUTH", "AUDIT"]],
+  ["audit", "安全审计", DocumentChecked, Admin, ["AUDIT"]],
 ] as const;
-const visible = computed(() =>
-  pages.filter(([code]) => {
-    if (code === "notices" || code === "assistant") return true;
-    if (code === "memory") return true;
-    if (code === "workbook-review") return store.who === "DATA";
-    if (store.canRead)
-      return (
-        !["audit", "sim", "permissions", "catalog"].includes(code) &&
-        (store.detail ||
-          !["investigate", "query", "files", "monitor", "knowledge"].includes(
-            code,
-          ))
-      );
-    return (
-      {
-        SIM: ["sim"],
-        EXAM: ["sim"],
-        KB: ["knowledge", "files"],
-        "KB-REVIEW": ["knowledge", "memory"],
-        SOURCE: ["monitor"],
-        OPS: ["monitor"],
-        DATA: ["catalog"],
-        REVIEW: ["catalog"],
-        AUDIT: ["audit", "permissions"],
-        AUTH: ["permissions"],
-      } as Record<string, string[]>
-    )[store.who]?.includes(code);
-  }),
-);
-const current = computed(
-  () => visible.value.find((x) => x[0] === store.page) || visible.value[0],
-);
+const visible = computed(() => [
+  ...mainPages.value.filter((p) => p[4]),
+  ...tools.filter((p) => (p[4] as readonly string[]).includes(store.who)),
+]);
+const linked = [
+  ["investigate", "调查进度与证据", Reconcile, "assistant"],
+  ["recon", "同版账务核对", Reconcile, "monitor"],
+  ["files", "工作表来源", FilesView, "assistant"],
+] as const;
+const current = computed(() => {
+  if (store.page === "notices")
+    return { title: "消息中心", view: Notices, parent: "" };
+  const detail = store.detail && linked.find((p) => p[0] === store.page);
+  if (detail) return { title: detail[1], view: detail[2], parent: detail[3] };
+  const page =
+    visible.value.find((p) => p[0] === store.page) || visible.value[0];
+  return { title: page[1], view: page[3], parent: "" };
+});
 onMounted(async () => {
   window.addEventListener("expired", store.clear);
   try {
@@ -102,37 +95,25 @@ onMounted(async () => {
   }
 });
 async function refresh() {
-  await store.refresh();
+  if (["recon", "investigate"].includes(store.page)) await store.refresh();
   version.value++;
 }
 </script>
 <template>
   <Login v-if="ready && !store.session" />
-  <div v-else-if="ready && store.session && current" class="shell">
+  <div v-else-if="ready && store.session" class="shell">
     <aside>
       <div class="brand"><b class="mark"></b>LedgerPilot</div>
-      <div class="workspace">SIM <span>模拟账务环境</span></div>
-      <nav>
-        <template v-for="[code, title, icon] in visible" :key="code">
-          <small
-            v-if="
-              code === 'overview' || code === 'monitor' || code === 'knowledge'
-            "
-            >{{
-              code === "overview"
-                ? "工作台"
-                : code === "monitor"
-                  ? "账务运营"
-                  : "知识与协作"
-            }}</small
-          >
-          <button
-            :class="{ active: store.page === code }"
-            @click="store.page = code"
-          >
-            <component :is="icon" />{{ title }}
-          </button>
-        </template>
+      <div class="workspace">SIM <span>模拟业务环境</span></div>
+      <nav aria-label="工作台">
+        <button
+          v-for="[code, title, icon] in visible"
+          :key="code"
+          :class="{ active: (current.parent || store.page) === code }"
+          @click="store.page = code"
+        >
+          <component :is="icon" />{{ title }}
+        </button>
       </nav>
       <div class="profile">
         <b>{{ store.who[0] }}</b
@@ -146,32 +127,27 @@ async function refresh() {
     <main>
       <header>
         <span
-          >LedgerPilot <em>/</em> <strong>{{ current[1] }}</strong></span
+          >LedgerPilot <em>/</em> <strong>{{ current.title }}</strong></span
         >
         <div class="row">
-          <select
-            v-if="current[0] !== 'assistant' && store.runs.length"
-            v-model="store.selected"
-            aria-label="选择快照"
-          >
-            <option v-for="r in store.runs" :key="r.id" :value="r.id">
-              {{ r.day }} · v{{ r.revision }} · {{ r.id.slice(0, 6) }} ·
-              {{ label(r.verdict) }}
-            </option>
-          </select>
           <button title="刷新" @click="refresh"><Refresh /></button>
           <button title="消息" @click="store.page = 'notices'"><Bell /></button>
         </div>
       </header>
       <div class="page">
         <div class="heading">
-          <h1>{{ current[1] }}</h1>
-          <span v-if="current[0] !== 'assistant' && store.run" class="muted"
-            >{{ label(store.session.org) }} / 快照
-            {{ store.selected.slice(0, 8) }}</span
+          <h1>{{ current.title }}</h1>
+          <button
+            v-if="current.parent"
+            class="link"
+            @click="store.page = current.parent"
           >
+            <ArrowLeft />返回{{
+              current.parent === "monitor" ? "运行监测" : "智能问答"
+            }}
+          </button>
         </div>
-        <component :is="current[3]" :key="store.page + '-' + version" />
+        <component :is="current.view" :key="store.page + '-' + version" />
       </div>
     </main>
   </div>

@@ -1,4 +1,8 @@
 <script setup lang="ts">
+import TodayMonitor from "./TodayMonitor.vue";
+import CreditEvidence from "./CreditEvidence.vue";
+import MemoryReceipt from "./MemoryReceipt.vue";
+import AnswerChoice from "./AnswerChoice.vue";
 import { label } from "../../common/format";
 import { ref, onMounted, computed, nextTick, watch } from "vue";
 import { storeToRefs } from "pinia";
@@ -10,12 +14,17 @@ const assistant = useAssistantSession();
 const { chats, chat, history, input, busy, term, favorite } =
   storeToRefs(assistant);
 const { send, open, remove } = assistant;
+async function queryChoice(value: string) {
+  if (busy.value) return;
+  const draft = input.value;
+  input.value = value;
+  await send();
+  if (!input.value) input.value = draft;
+}
 const starters = computed(() => [
   "你能帮我做什么？",
-  ...(store.canRead
-    ? ["查转出本金和手续费净额", "账务数据都对齐了吗？"]
-    : ["查看我的工作习惯"]),
-  ...(store.detail ? ["查找接口处理规范"] : []),
+  ...(store.detail ? ["逾期催收有哪些要求？"] : []),
+  "你记住了我的哪些偏好？",
 ]);
 const messages = ref<HTMLElement>();
 const filtered = computed(() =>
@@ -33,7 +42,9 @@ async function edit(c: any, rename: boolean) {
   await api("conversations/" + c.id, patch, "PATCH", c.rev);
   await assistant.reload();
 }
-function readTask(id: string, runId?: string) {
+async function readTask(id: string, runId?: string) {
+  await store.refresh();
+  if (store.page !== "assistant" || !store.detail) return;
   if (runId && store.runs.some((run) => run.id === runId))
     store.selected = runId;
   store.activeTask = id;
@@ -45,8 +56,15 @@ function openWorkbook(source: { assetId: string; sheetNo: number }) {
 }
 function positionMessages() {
   const element = messages.value;
-  if (element)
-    element.scrollTop = assistant.savedScroll() ?? element.scrollHeight;
+  if (!element) return;
+  const last = element.lastElementChild;
+  const start =
+    last && history.value.at(-1)?.body.applications?.length
+      ? element.scrollTop +
+        last.getBoundingClientRect().top -
+        element.getBoundingClientRect().top
+      : element.scrollHeight;
+  element.scrollTop = assistant.savedScroll() ?? start;
 }
 watch([chat, () => history.value.length], positionMessages, { flush: "post" });
 onMounted(async () => {
@@ -59,7 +77,15 @@ onMounted(async () => {
   <div class="split">
     <section class="card stack">
       <div class="between">
-        <h2>业务问答</h2>
+        <h2>{{ chat ? "当前对话" : "今天有什么可以帮你？" }}</h2>
+        <button
+          v-if="chat && history.length"
+          class="link"
+          :disabled="busy"
+          @click="queryChoice('请总结本次会话，生成工作摘要并加入长期记忆')"
+        >
+          总结为长期记忆
+        </button>
         <button v-if="chat" :disabled="busy" class="link" @click="remove">
           删除本会话
         </button>
@@ -67,14 +93,16 @@ onMounted(async () => {
       <div
         ref="messages"
         @scroll="messages && assistant.recordScroll(messages.scrollTop)"
-        style="min-height: 240px; max-height: 50vh; overflow: auto"
+        :style="
+          history.length
+            ? { minHeight: '240px', maxHeight: '50vh', overflow: 'auto' }
+            : {}
+        "
       >
-        <template v-if="!history.length">
-          <p v-if="store.detail">
-            可以查账务金额、看对账异常、按编号追溯交易，也可以查企业制度或发起异常调查。
-          </p>
+        <div v-if="!history.length && !busy" class="stack">
+          <TodayMonitor v-if="store.canMonitor" @ask="queryChoice" />
           <p v-else-if="store.canRead">
-            可以查询账务汇总金额，查看核心、会计接口和总账的核对结果。
+            可以查询账务汇总金额，查看核心、贷款和总账的核对结果。
           </p>
           <p v-else>可以查看当前账号可用的能力，并记录工作习惯和个人经验。</p>
           <div class="row">
@@ -86,12 +114,33 @@ onMounted(async () => {
             >
               {{ q }}
             </button>
-          </div></template
-        >
+          </div>
+        </div>
+        <p v-else-if="!history.length" class="muted" role="status">
+          正在读取会话…
+        </p>
         <div v-for="m in history" :key="m.id">
           <div class="bubble ask">{{ m.body.question }}</div>
           <div class="bubble">
             {{ m.body.answer }}
+            <MemoryReceipt
+              v-for="entry in m.body.memoryUpdates"
+              :key="entry.id"
+              :item="entry"
+              :auto="assistant.newChoice === m.id"
+              @opened="assistant.newChoice = ''"
+              @changed="assistant.refreshHistory()"
+            />
+            <AnswerChoice
+              v-if="m.body.choice || m.body.applications?.length"
+              :choice="m.body.choice"
+              :loans="m.body.applications || []"
+              :busy="busy"
+              :auto="assistant.newChoice === m.id"
+              v-model="assistant.selections[m.id]"
+              @opened="assistant.newChoice = ''"
+              @query="queryChoice"
+            />
             <div v-if="m.body.issues?.length" class="row">
               <button
                 v-for="(i, index) in m.body.issues"
@@ -111,6 +160,18 @@ onMounted(async () => {
               查看调查进度与证据
             </button>
           </div>
+          <CreditEvidence
+            v-if="m.body.loanEvidence?.length"
+            :rows="
+              m.body.loanEvidence.filter(
+                (row) =>
+                  !assistant.selections[m.id] ||
+                  row.version + ':' + row.customer ===
+                    assistant.selections[m.id],
+              )
+            "
+            :references="m.body.loanRefs || []"
+          />
           <small v-if="m.body.dataLabel">{{ m.body.dataLabel }}</small>
           <button
             v-if="m.body.workbookSource"
@@ -138,6 +199,8 @@ onMounted(async () => {
           </details>
           <details
             v-if="
+              m.body.memoryModel ||
+              m.body.learningUnavailable ||
               m.body.toolSteps?.length ||
               m.body.intentModel ||
               m.body.replyModel ||
@@ -155,6 +218,33 @@ onMounted(async () => {
                     m.body.intentRequestId
                   }}</code></small
                 >
+              </li>
+              <li v-else-if="m.body.reactSteps?.length">
+                意图识别未返回有效结果，已使用本地查询条件
+              </li>
+              <li v-for="(step, i) in m.body.reactSteps" :key="i">
+                {{ i + 1 }}. {{ step.label }} · {{ step.count }} 条
+                <small v-if="i && step.requestId"
+                  >模型请求
+                  <code style="overflow-wrap: anywhere">{{
+                    step.requestId
+                  }}</code></small
+                >
+              </li>
+              <li v-if="m.body.memoryTitles?.length">
+                本轮参考的记忆 · {{ m.body.memoryTitles.join("、") }}
+              </li>
+              <li v-if="m.body.memoryModel">
+                记忆提取 · {{ m.body.memoryModel }}
+                <small v-if="m.body.memoryRequestId"
+                  >请求
+                  <code style="overflow-wrap: anywhere">{{
+                    m.body.memoryRequestId
+                  }}</code></small
+                >
+              </li>
+              <li v-else-if="m.body.learningUnavailable">
+                本轮记忆提取暂不可用
               </li>
               <li v-for="step in m.body.toolSteps" :key="step">{{ step }}</li>
               <li v-if="m.body.rag?.evidenceCount !== undefined">
@@ -183,6 +273,12 @@ onMounted(async () => {
                   · 使用 {{ m.body.rag.contextTurns }} 轮前文 ·
                   {{ m.body.rag.generationMs }} 毫秒
                 </small>
+                <small v-if="m.body.replyRequestId"
+                  >请求
+                  <code style="overflow-wrap: anywhere">{{
+                    m.body.replyRequestId
+                  }}</code></small
+                >
                 <small v-if="m.body.rag?.requestId">
                   请求
                   <code style="overflow-wrap: anywhere">{{
@@ -190,7 +286,7 @@ onMounted(async () => {
                   }}</code>
                 </small>
               </li>
-              <li v-else-if="m.body.replyMode">
+              <li v-else-if="m.body.replyMode && !m.body.choice">
                 模型回复暂不可用 · 已返回本地答复
               </li>
             </ul>

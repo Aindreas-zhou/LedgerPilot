@@ -13,6 +13,7 @@ import org.springframework.stereotype.Component;
 @Component
 class AgentWorker {
   private final JdbcTemplate db;
+  private final com.ledgerpilot.monitor.MonitorStore monitor;
   private final Access auth;
   private final RunStore runs;
   private final Delegations tickets;
@@ -21,7 +22,13 @@ class AgentWorker {
   private final Semaphore slots = new Semaphore(3);
 
   AgentWorker(
-      JdbcTemplate db, Access auth, RunStore runs, Delegations tickets, AgentClient client) {
+      JdbcTemplate db,
+      Access auth,
+      RunStore runs,
+      Delegations tickets,
+      AgentClient client,
+      com.ledgerpilot.monitor.MonitorStore monitor) {
+    this.monitor = monitor;
     this.db = db;
     this.auth = auth;
     this.runs = runs;
@@ -64,12 +71,19 @@ order by created_at limit 1 for update skip locked) returning *
     String ticket = null;
     try {
       ticket = tickets.issue(task, attempt);
+      var run = runs.get(runId);
       var f =
-          runs.get(runId).issues(Access.org(owner)).stream()
+          run.issues(Access.org(owner)).stream()
               .filter(x -> x.identity().equals(target))
               .findFirst()
               .orElseThrow(Problem::missing);
       if (attempt > 4 || !auth.current(owner, epoch)) throw Problem.denied();
+      if (run.batch().dual()) {
+        var analysis = monitor.investigate(run, owner, target, (String) row.get("question"));
+        if (!auth.current(owner, epoch)) throw Problem.denied();
+        save(task, attempt, "PARTIAL", Map.of("fact", f, "analysis", analysis));
+        return;
+      }
       var result =
           client.request(
               "tasks",

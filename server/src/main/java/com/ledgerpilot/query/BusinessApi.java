@@ -133,8 +133,9 @@ public class BusinessApi {
     var b = run.batch();
     List<?> rows =
         switch (q.objectCode()) {
-          case "CORE" ->
+          case "CORE", "LOAN" ->
               b.events().stream()
+                  .filter(e -> e.loan() == "LOAN".equals(q.objectCode()))
                   .filter(e -> visible(org, e.from()) || visible(org, e.to()))
                   .map(e -> TraceService.eventView(e, org))
                   .toList();

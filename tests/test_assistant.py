@@ -4,7 +4,7 @@ from uuid import uuid4
 
 import pytest
 
-from .test_integration import client, data, deliver, eventually, find
+from .test_integration import active_role, client, data, deliver, eventually, find
 
 
 @pytest.fixture(scope="module")
@@ -76,7 +76,7 @@ def test_chat_management(example):
 
 
 def test_readonly_summary():
-    with client("HQ-SUM") as u:
+    with client("HQ-SUM" if active_role("HQ-SUM") else "AUTH") as u:
         for path in [
             "knowledge/versions",
             "monitor/signals",

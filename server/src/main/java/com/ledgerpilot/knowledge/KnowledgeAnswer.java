@@ -41,13 +41,38 @@ public class KnowledgeAnswer {
       String search,
       LocalDate day,
       List<Documents.Item> history,
+      List<String> memories,
       Map<String, Object> message) {
+    return generate(question, search, day, history, memories, message, null);
+  }
+
+  ObjectNode forDocument(UUID id, String question, LocalDate day) {
+    var message = new LinkedHashMap<String, Object>();
+    var text = generate(question, question, day, List.of(), List.of(), message, id);
+    message.put("answer", text);
+    ObjectNode body = Json.MAPPER.valueToTree(message);
+    projectEvidence(body);
+    body.remove("knowledgeRefs");
+    return body;
+  }
+
+  private String generate(
+      String question,
+      String search,
+      LocalDate day,
+      List<Documents.Item> history,
+      List<String> memories,
+      Map<String, Object> message,
+      UUID document) {
     var rag = new LinkedHashMap<String, Object>();
     rag.put("query", search);
     rag.put("asOf", day.toString());
     message.put("rag", rag);
     long retrieveStarted = System.nanoTime();
-    var retrieved = knowledge.retrieve(question, search, day);
+    var retrieved =
+        document == null
+            ? knowledge.retrieve(question, search, day)
+            : knowledge.retrieve(question, search, day, document);
     var hits = retrieved.hits();
     rag.put("retrievalMs", elapsed(retrieveStarted));
     rag.put("retrievalMode", retrieved.mode());
@@ -97,6 +122,8 @@ public class KnowledgeAnswer {
           agent.request(
               "knowledge/answer",
               Map.of(
+                  "document_only",
+                  document != null,
                   "question",
                   question,
                   "search_query",
@@ -106,7 +133,9 @@ public class KnowledgeAnswer {
                   "parents",
                   parents,
                   "recent",
-                  recent));
+                  recent,
+                  "memories",
+                  memories));
       var claims =
           claims(generated, references.stream().map(Reference::ref).collect(Collectors.toSet()));
       rag.put("generationMs", elapsed(generationStarted));
@@ -202,6 +231,22 @@ public class KnowledgeAnswer {
     var sources = item.body().path("knowledgeRefs");
     if (sources.isEmpty()) return item;
     var body = (ObjectNode) item.body().deepCopy();
+    projectEvidence(body);
+    return new Documents.Item(
+        item.id(),
+        item.kind(),
+        item.owner(),
+        item.scope(),
+        item.state(),
+        item.title(),
+        body,
+        item.rev(),
+        item.updatedAt());
+  }
+
+  private void projectEvidence(ObjectNode body) {
+    var sources = body.path("knowledgeRefs");
+    if (sources.isEmpty()) return;
     var evidence = body.putArray("knowledgeEvidence");
     var rag = body.path("rag");
     var day = rag.hasNonNull("asOf") ? LocalDate.parse(rag.path("asOf").asText()) : LocalDate.now();
@@ -232,16 +277,6 @@ public class KnowledgeAnswer {
       if (!answer.isEmpty()) body.put("answer", base.isBlank() ? answer : answer + "\n\n" + base);
       trace.remove(List.of("claims", "missing"));
     }
-    return new Documents.Item(
-        item.id(),
-        item.kind(),
-        item.owner(),
-        item.scope(),
-        item.state(),
-        item.title(),
-        body,
-        item.rev(),
-        item.updatedAt());
   }
 
   private String projectAnswer(ObjectNode trace, Set<String> active, int count) {

@@ -14,7 +14,7 @@ import org.apache.poi.xssf.usermodel.XSSFWorkbook;
 import org.apache.poi.xwpf.usermodel.XWPFDocument;
 
 /** §5.10 Read values only. Document text and formula cells cannot issue tool calls. */
-final class Reader {
+public final class Reader {
   private Reader() {}
 
   record Table(List<String> columns, List<List<String>> rows) {}
@@ -43,7 +43,7 @@ final class Reader {
       throw new Problem(413, "FILE_LIMIT", "文件为空或超过20 MiB");
   }
 
-  static void checkZip(byte[] data) throws IOException {
+  public static void checkZip(byte[] data) throws IOException {
     try (var zip = new ZipInputStream(new ByteArrayInputStream(data))) {
       long total = 0;
       int n = 0;

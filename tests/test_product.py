@@ -96,15 +96,9 @@ def test_numeric_comparison(matrix):
     assert compare(baseId=base, metricCode="OUT_PRINCIPAL")["growth"] == "0.00%"
 
 
-def test_pdf_and_export(matrix):
+def test_export(matrix):
     _, u, ids = matrix
     run = find(u, ids["B0"])["id"]
-    req = data(u.post("reports", json={"runId": run, "title": "核对报告"}))
-    path = "reports/" + req["id"] + "/pdf"
-    pdf = u.get(path)
-    assert pdf.status_code == 200 and pdf.content.startswith(b"%PDF")
-    with client("SZ") as other:
-        assert other.get(path).status_code == 404
     job = data(
         u.post(
             "exports", json={"runId": run, "objectCode": "SUMMARY", "format": "XLSX"}

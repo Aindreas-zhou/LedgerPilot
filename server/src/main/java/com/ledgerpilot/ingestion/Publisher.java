@@ -13,10 +13,15 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 public class Publisher {
   private final JdbcTemplate db;
+  private final com.ledgerpilot.monitor.BusinessMonitor monitor;
   private final Reconciler engine = new Reconciler();
   private final com.ledgerpilot.monitor.SignalEpisodes signals;
 
-  Publisher(JdbcTemplate db, com.ledgerpilot.monitor.SignalEpisodes signals) {
+  Publisher(
+      JdbcTemplate db,
+      com.ledgerpilot.monitor.SignalEpisodes signals,
+      com.ledgerpilot.monitor.BusinessMonitor monitor) {
+    this.monitor = monitor;
     this.db = db;
     this.signals = signals;
   }
@@ -53,6 +58,13 @@ public class Publisher {
       blocked(id, gate.state(), gate.gaps());
       return;
     }
+    if (head.dual()) {
+      var missing = monitor.observe(packets);
+      if (!missing.isEmpty()) {
+        blocked(id, "WAITING_DATA", missing);
+        return;
+      }
+    }
     signals.observe(id, "PUBLISHED", "");
     if (old == revision) {
       db.update(
@@ -63,6 +75,7 @@ public class Publisher {
     }
     var snapshot = Gate.assemble(packets);
     var result = engine.run(snapshot);
+    if (head.dual()) monitor.accounting(packets, result);
     String content = write(snapshot);
     Map<String, String> comparison = Map.of();
     if (old > 0) {
@@ -87,7 +100,9 @@ public class Publisher {
             content,
             write(result),
             write(comparison),
-            hash(content));
+            // Day-only corrections can preserve accounting rows. Include delivery facts and
+            // version in the upload digest so a restored prior state can also be published.
+            head.scenario().startsWith("DUAL_XLSX_") ? hash(write(packets)) : hash(content));
     if (inserted == 0) return;
     db.update(
         "update scope set"

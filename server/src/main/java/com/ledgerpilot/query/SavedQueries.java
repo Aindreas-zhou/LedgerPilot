@@ -32,7 +32,7 @@ class SavedQueries {
     access.detail();
     access.orgScope(input.org());
     if (input.objectCode() == null
-        || !Set.of("CORE", "ACC", "GL", "RECEIVE").contains(input.objectCode())
+        || !Set.of("CORE", "LOAN", "ACC", "GL", "RECEIVE").contains(input.objectCode())
         || !Set.of("SZ", "GZ", "ALL").contains(input.org())
         || input.key() != null && input.key().length() > 128) throw Problem.invalid("查询对象或范围不合法");
     return docs.create(

@@ -65,6 +65,30 @@ final class PdfReport {
         "转出本金（分）  " + b.path("principal").asText() + "    转入本金（分）  " + b.path("incoming").asText());
     lines.add("净手续费（分）  " + b.path("fee").asText() + "    待关注项  " + b.path("count").asText());
     lines.add("涉及本金（分）  " + b.path("affectedFen").asText("无法判定"));
+    if (b.path("dual").asBoolean()) {
+      lines.add(
+          "贷款（分） 放款 "
+              + b.path("DISBURSE").asText()
+              + "   还本 "
+              + b.path("REPAY").asText()
+              + "   付息 "
+              + b.path("INTEREST").asText());
+      var monitor = b.path("monitor");
+      lines.add("运行监测异常 " + monitor.path("incidentCount").asInt() + " 项（独立于账务差异）");
+      for (var issue : monitor.path("incidents")) {
+        var e = issue.path("evidence");
+        lines.add(
+            e.path("phase").asText()
+                + " "
+                + e.path("org").asText()
+                + " "
+                + e.path("system").asText()
+                + " "
+                + e.path("fault").path("name").asText()
+                + " "
+                + e.path("fault").path("key").asText());
+      }
+    }
     if (b.path("findings").size() > 0) lines.add("规则   机构   核对项   对象   判定");
     for (var f : b.path("findings"))
       lines.add(

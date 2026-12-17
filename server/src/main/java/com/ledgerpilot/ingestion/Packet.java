@@ -38,15 +38,27 @@ public record Packet(
     return system + "/" + org;
   }
 
+  public boolean dual() {
+    return scenario != null && scenario.startsWith("DUAL_");
+  }
+
   boolean valid() {
     if (!complete || rows == null || !rows.isObject() || count < 0 || revision < 1) return false;
+    if (dual() && rows.has("operations")) return false;
     var required =
-        switch (system) {
-          case "CORE" -> List.of("events");
-          case "ACC" -> List.of("receives", "entries", "expected");
-          case "GL" -> List.of("lines", "actual");
-          default -> List.<String>of();
-        };
+        dual()
+            ? switch (system) {
+              case "CORE", "LOAN" ->
+                  List.of("events", "entries", "expected", "sends", "logs", "close");
+              case "GL" -> List.of("receives", "acks", "logs", "close", "lines", "actual");
+              default -> List.<String>of();
+            }
+            : switch (system) {
+              case "CORE" -> List.of("events");
+              case "ACC" -> List.of("receives", "entries", "expected");
+              case "GL" -> List.of("lines", "actual");
+              default -> List.<String>of();
+            };
     if (required.size() + (rows.has("operations") ? 1 : 0) != rows.size()
         || required.isEmpty()
         || !required.stream().allMatch(rows::has)) return false;

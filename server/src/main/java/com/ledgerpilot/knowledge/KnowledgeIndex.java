@@ -54,6 +54,7 @@ public final class KnowledgeIndex {
         from knowledge_chunk c join resource r on r.id=c.version_id and r.rev=c.generation
         join knowledge_index_job j on j.version_id=r.id and j.generation=r.rev and j.state='READY'
         where r.state='PUBLISHED' and r.scope in ('ALL',?) and r.kind in ('KNOWLEDGE','EXPERIENCE')
+          and r.id=coalesce(?::uuid,r.id)
           and (r.expires_at is null or r.expires_at>now()) and c.embedding_model=?
           and (r.body->>'validFrom')::date<=? and coalesce((r.body->>'validTo')::date,'infinity')>?
       ), scores as (
@@ -76,18 +77,23 @@ public final class KnowledgeIndex {
   }
 
   public Result retrieve(String original, String text, LocalDate asOf, String org) {
+    return retrieve(original, text, asOf, org, null);
+  }
+
+  // §5.8 Apply the document constraint before either ranker chooses candidates.
+  Result retrieve(String original, String text, LocalDate asOf, String org, UUID document) {
     String mode =
         db.queryForObject(
             "select mode from knowledge_retrieval_config where singleton", String.class);
     if ("PARENT_CHILD".equals(mode) && !legacyOnlyVersions(asOf, org))
-      return hierarchy.retrieve(original, text, asOf, org, limit);
-    return compare("FLAT", original, text, asOf, org);
+      return hierarchy.retrieve(original, text, asOf, org, limit, document);
+    return new Result(flat(text, asOf, org, document), "FLAT", "RRF");
   }
 
   Result compare(String mode, String original, String text, LocalDate asOf, String org) {
     if ("PARENT_CHILD".equals(mode)) return hierarchy.retrieve(original, text, asOf, org, limit);
     if (!"FLAT".equals(mode)) throw Problem.invalid("未知的知识索引类型");
-    return new Result(flat(text, asOf, org), "FLAT", "RRF");
+    return new Result(flat(text, asOf, org, null), "FLAT", "RRF");
   }
 
   private boolean legacyOnlyVersions(LocalDate asOf, String org) {
@@ -110,7 +116,7 @@ select exists (
             asOf));
   }
 
-  private List<Hit> flat(String text, LocalDate asOf, String org) {
+  private List<Hit> flat(String text, LocalDate asOf, String org, UUID document) {
     var terms = KnowledgeChunks.terms(text);
     if (terms.isEmpty()) return List.of();
     String vector = null;
@@ -135,6 +141,7 @@ select exists (
                 "FLAT",
                 List.of()),
         org,
+        document,
         KnowledgeEmbeddings.MODEL,
         asOf,
         asOf,
@@ -152,9 +159,10 @@ select exists (
           || hit.revision() != item.rev()
           || !(item.scope().equals("ALL") || item.scope().equals(org))) continue;
       var annotated = (ObjectNode) item.body().deepCopy();
-      annotated.put("locator", hit.locator());
+      var focus = preview(hit, KnowledgeChunks.terms(q));
+      annotated.put("locator", focus.locator());
       annotated.put("ordinal", hit.ordinal());
-      annotated.put("excerpt", hit.excerpt());
+      annotated.put("excerpt", focus.excerpt());
       matches.put(
           hit.id(),
           new Documents.Item(
@@ -169,6 +177,23 @@ select exists (
               item.updatedAt()));
     }
     return List.copyOf(matches.values());
+  }
+
+  // §5.8 Keep the entire parent for synthesis, but open the most relevant clause in the reader.
+  // The matched child is first in units(), so it wins ties and purely semantic matches.
+  static Evidence preview(Hit hit, Set<String> terms) {
+    if (hit.units().isEmpty()) return new Evidence(hit.ordinal(), hit.locator(), hit.excerpt());
+    Evidence best = hit.units().getFirst();
+    int score = 0;
+    for (var unit : hit.units()) {
+      var words = KnowledgeChunks.terms(unit.excerpt());
+      words.retainAll(terms);
+      if (words.size() > score) {
+        score = words.size();
+        best = unit;
+      }
+    }
+    return best;
   }
 
   Optional<Map<String, Object>> parentReference(

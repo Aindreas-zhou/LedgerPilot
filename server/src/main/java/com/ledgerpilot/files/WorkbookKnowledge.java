@@ -65,7 +65,16 @@ final class WorkbookKnowledge {
       count += sheet.rows().size();
       content.append(chapter).append("\n");
     }
-    if (included.isEmpty()) throw Problem.invalid("没有识别到说明、字段字典或制度参考页。逐笔数据请在「文件分析」里导入原表");
+    if (included.isEmpty()) {
+      var tables =
+          sheets.stream()
+              .filter(
+                  s -> s.kind().equals("TABLE") && Set.of("READY", "PARTIAL").contains(s.state()))
+              .toList();
+      if (tables.isEmpty()) throw Problem.invalid("没有识别到可用的业务表或说明页，请核对表头");
+      // A table-only workbook may be published without adding its rows to the vector index.
+      content.append("结构化工作表：").append(String.join("、", tables.stream().map(Sheet::name).toList()));
+    }
     return new Extract(content.toString().strip(), count, included, omitted);
   }
 }

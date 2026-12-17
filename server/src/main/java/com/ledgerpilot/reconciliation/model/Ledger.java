@@ -17,7 +17,10 @@ public final class Ledger {
     TRANSFER,
     REVERSAL,
     CHARGE,
-    REFUND
+    REFUND,
+    DISBURSE,
+    REPAY,
+    INTEREST
   }
 
   public enum State {
@@ -77,6 +80,14 @@ public final class Ledger {
 
     public boolean reversed() {
       return kind == Kind.REVERSAL || kind == Kind.REFUND;
+    }
+
+    public boolean loan() {
+      return kind == Kind.DISBURSE || kind == Kind.REPAY || kind == Kind.INTEREST;
+    }
+
+    public boolean fee() {
+      return kind == Kind.CHARGE || kind == Kind.REFUND;
     }
 
     public boolean principal() {
@@ -151,6 +162,10 @@ public final class Ledger {
       boolean historyCovered,
       boolean pastDeadline,
       boolean fresh) {
+    public boolean dual() {
+      return events.stream().anyMatch(Event::loan);
+    }
+
     public Batch {
       Objects.requireNonNull(day);
       events = List.copyOf(events);

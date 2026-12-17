@@ -2,6 +2,7 @@ package com.ledgerpilot.knowledge;
 
 import com.ledgerpilot.common.*;
 import com.ledgerpilot.files.KnowledgeAttachments;
+import com.ledgerpilot.files.PublishedWorkbooks;
 import com.ledgerpilot.security.Access;
 import java.nio.charset.StandardCharsets;
 import java.time.LocalDate;
@@ -19,13 +20,16 @@ public class KnowledgeApi {
   private final KnowledgeIndex index;
   private final KnowledgeIndexer indexer;
   private final KnowledgeAttachments attachments;
+  private final PublishedWorkbooks workbooks;
 
   public KnowledgeApi(
       Documents docs,
       Access access,
       KnowledgeIndex index,
       KnowledgeIndexer indexer,
-      KnowledgeAttachments attachments) {
+      KnowledgeAttachments attachments,
+      PublishedWorkbooks workbooks) {
+    this.workbooks = workbooks;
     this.indexer = indexer;
     this.attachments = attachments;
     this.index = index;
@@ -102,6 +106,7 @@ public class KnowledgeApi {
       available(k, LocalDate.now()).forEach(x -> union.put(x.id(), x));
     }
     var states = indexer.states(union.values());
+    var sheets = workbooks.status();
     return union.values().stream()
         .map(
             item -> {
@@ -109,6 +114,8 @@ public class KnowledgeApi {
               if (state == null) return item;
               var body = (com.fasterxml.jackson.databind.node.ObjectNode) item.body().deepCopy();
               body.put("indexState", state);
+              if (sheets.containsKey(item.id()))
+                body.put("workbookState", sheets.get(item.id()) ? "READY" : "QUEUED");
               return new Documents.Item(
                   item.id(),
                   item.kind(),
@@ -143,6 +150,7 @@ public class KnowledgeApi {
     ((com.fasterxml.jackson.databind.node.ObjectNode) body).put("review", review.reason);
     var result = docs.update(m, access.user(), m.title(), review.decision, body);
     indexer.onReview(result);
+    if (result.state().equals("REVOKED")) workbooks.remove(id);
     return result;
   }
 
@@ -175,8 +183,19 @@ public class KnowledgeApi {
   }
 
   public KnowledgeIndex.Result retrieve(String original, String query, LocalDate day) {
+    return retrieve(original, query, day, null);
+  }
+
+  void requireDocument(UUID id, int revision, LocalDate day) {
     access.detail();
-    var hits = index.retrieve(original, query, day, Access.org(access.user()));
+    var doc = docs.get("KNOWLEDGE", id);
+    if (!eligible(doc, day)) throw Problem.missing();
+    if (doc.rev() != revision) throw Problem.conflict("文档版本已变化，请刷新后重试");
+  }
+
+  KnowledgeIndex.Result retrieve(String original, String query, LocalDate day, UUID document) {
+    access.detail();
+    var hits = index.retrieve(original, query, day, Access.org(access.user()), document);
     if (!access.current(access.user(), access.epoch())) throw Problem.denied();
     return hits;
   }
@@ -218,6 +237,11 @@ public class KnowledgeApi {
       if (!eligible(item, LocalDate.now())) throw Problem.missing();
     }
     var original = attachments.download(id);
+    // Full originals may contain multiple cities. Branches use scoped row queries only.
+    if (!editor
+        && !reviewer
+        && !Access.org(access.user()).equals("ALL")
+        && original.name().toLowerCase(Locale.ROOT).endsWith(".xlsx")) throw Problem.denied();
     if (!access.current(access.user(), access.epoch())) throw Problem.denied();
     return ResponseEntity.ok()
         .header(

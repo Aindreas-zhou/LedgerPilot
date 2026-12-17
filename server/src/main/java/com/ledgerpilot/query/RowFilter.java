@@ -12,7 +12,7 @@ public record RowFilter(String account, String side, Long minFen, Long maxFen, L
         || maxFen != null && maxFen < 0
         || minFen != null && maxFen != null && minFen > maxFen)
       throw Problem.invalid("金额区间必须是由小到大的非负整数分");
-    if (account != null && !Set.of("DEP", "DUE", "FEE").contains(account)
+    if (account != null && !Set.of("DEP", "DUE", "FEE", "LOAN", "INTEREST").contains(account)
         || side != null && !Set.of("D", "C").contains(side))
       throw Problem.invalid("科目或方向不符合模拟核算口径");
   }

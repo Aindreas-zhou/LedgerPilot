@@ -46,6 +46,10 @@ public record Published(
     result.put("day", batch.day());
     result.put("publishedAt", publishedAt);
     result.put("state", state);
+    result.put("dual", batch.dual());
+    if (batch.dual())
+      for (String kind : List.of("DISBURSE", "REPAY", "INTEREST"))
+        result.put(kind, Long.toString(metric(kind, org)));
     result.put("count", issues.size());
     result.put("affectedCount", roots.size());
     result.put("affectedFen", roots.isEmpty() && !issues.isEmpty() ? null : Long.toString(fen));
@@ -71,7 +75,8 @@ public record Published(
             case "NET_PRINCIPAL" -> !e.principal() ? 0 : e.reversed() ? -e.amount() : e.amount();
             case "FEE_GROSS" -> e.kind() == Kind.CHARGE ? e.amount() : 0L;
             case "FEE_RETURN" -> e.kind() == Kind.REFUND ? e.amount() : 0L;
-            case "FEE_NET" -> e.principal() ? 0 : e.reversed() ? -e.amount() : e.amount();
+            case "DISBURSE", "REPAY", "INTEREST" -> e.kind().name().equals(metric) ? e.amount() : 0;
+            case "FEE_NET" -> !e.fee() ? 0 : e.reversed() ? -e.amount() : e.amount();
             default -> throw com.ledgerpilot.common.Problem.invalid("未发布的指标");
           };
       total = Math.addExact(total, amount);

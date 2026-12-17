@@ -80,7 +80,7 @@ public class Documents {
     return db.query(
         "select * from resource where kind=? and owner=?"
             + LIVE
-            + " order by updated_at desc limit 100",
+            + " order by updated_at desc, created_at desc, id desc limit 100",
         map,
         kind,
         user);

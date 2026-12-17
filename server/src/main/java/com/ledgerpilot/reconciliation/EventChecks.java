@@ -13,8 +13,7 @@ final class EventChecks {
 
   EventChecks(Checks c) {
     this.c = c;
-    children =
-        c.events.values().stream().filter(e -> !e.principal()).collect(groupingBy(Event::parent));
+    children = c.events.values().stream().filter(Event::fee).collect(groupingBy(Event::parent));
     reversals =
         c.events.values().stream()
             .filter(e -> e.kind() == Kind.REVERSAL)
@@ -29,7 +28,7 @@ final class EventChecks {
       if (!e.success()) continue;
       if (e.kind() == Kind.TRANSFER) checkCharge(e);
       if (e.kind() == Kind.REVERSAL) checkReversal(e);
-      if (!e.principal()) checkFeeParent(e);
+      if (e.fee()) checkFeeParent(e);
     }
     for (var r : c.batch.receives()) {
       if (r.accepted() && !c.events.containsKey(r.eventId()))
@@ -67,7 +66,15 @@ final class EventChecks {
           c.pending(),
           e.id());
     else
-      c.check("R01", "MISSING_RECEIVE", e.id(), e.from(), e, 1, Math.min(valid.length, 1), e.id());
+      c.check(
+          "R01",
+          c.batch.dual() ? "GL_RECEIPT_MISSING" : "MISSING_RECEIVE",
+          e.id(),
+          e.from(),
+          e,
+          1,
+          Math.min(valid.length, 1),
+          e.id());
     if (valid.length > 0)
       c.check("R02", "DUP_RECEIVE", e.id(), e.from(), e, 1, valid.length, valid);
   }

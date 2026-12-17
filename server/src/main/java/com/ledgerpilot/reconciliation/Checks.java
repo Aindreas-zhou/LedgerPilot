@@ -41,7 +41,7 @@ final class Checks {
 
   String root(Event e) {
     if (e == null) return null;
-    if (e.kind() == Kind.TRANSFER) return e.id();
+    if (e.kind() == Kind.TRANSFER || e.loan()) return e.id();
     if (e.kind() == Kind.REVERSAL) return e.original();
     var parent = events.get(e.parent());
     return parent != null && parent.kind() == Kind.REVERSAL ? parent.original() : e.parent();

@@ -18,9 +18,9 @@ class RecentTurn(BaseModel):
 
 class IntentPayload(Payload):
     allowed: list[str] = Field(min_length=1, max_length=24)
-    context: Literal["NONE", "DIFFERENCES", "TRANSACTIONS", "DETAIL", "KNOWLEDGE"]
+    context: Literal["NONE", "MONITOR", "DIFFERENCES", "TRANSACTIONS", "DETAIL", "KNOWLEDGE"]
     previous: str = Field(default="", max_length=500)
-    recent: list[RecentTurn] = Field(default_factory=list, max_length=4)
+    recent: list[RecentTurn] = Field(default_factory=list, max_length=8)
 
 
 class EmbeddingRequest(BaseModel):

@@ -161,17 +161,19 @@ class Completion:
 
 
 def request_model(
-    prompt: dict, instruction: str, *, json_mode: bool = False, max_tokens: int = 128, timeout: float = 20
+    prompt: dict, instruction: str, *, json_mode: bool = False, max_tokens: int = 128,
+    timeout: float = 20, disable_thinking: bool = False
 ) -> str | None:
     completion = request_completion(
-        prompt, instruction, json_mode=json_mode, max_tokens=max_tokens, timeout=timeout
+        prompt, instruction, json_mode=json_mode, max_tokens=max_tokens, timeout=timeout,
+        disable_thinking=disable_thinking
     )
     return completion.text if completion is not None else None
 
 
 def request_completion(
     prompt: dict, instruction: str, *, json_mode: bool = False, max_tokens: int = 128,
-    timeout: float = 20
+    timeout: float = 20, disable_thinking: bool = False
 ) -> Completion | None:
     key = key_value()
     if not key:
@@ -187,6 +189,8 @@ def request_completion(
             {"role": "user", "content": json.dumps(prompt, ensure_ascii=False)},
         ],
     }
+    if disable_thinking:
+        body["thinking"] = {"type": "disabled"}
     if json_mode:
         body["response_format"] = {"type": "json_object"}
     try:

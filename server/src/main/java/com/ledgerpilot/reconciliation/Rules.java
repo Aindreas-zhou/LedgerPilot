@@ -15,7 +15,21 @@ public final class Rules {
   public static List<Leg> expected(Event e) {
     var legs = new ArrayList<Leg>();
     if (!e.success()) return legs;
-    if (!e.principal()) {
+    if (e.loan()) {
+      add(legs, e, "L1", e.from(), e.kind() == Kind.DISBURSE ? "LOAN" : "DEP", null, D);
+      add(
+          legs,
+          e,
+          "L2",
+          e.from(),
+          switch (e.kind()) {
+            case DISBURSE -> "DEP";
+            case REPAY -> "LOAN";
+            default -> "INTEREST";
+          },
+          null,
+          C);
+    } else if (e.fee()) {
       add(legs, e, "F1", e.from(), "DEP", null, D);
       add(legs, e, "F2", e.from(), "FEE", null, C);
     } else if (e.from().equals(e.to())) {

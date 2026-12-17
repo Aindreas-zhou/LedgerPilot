@@ -5,7 +5,9 @@ import static java.util.stream.Collectors.groupingBy;
 
 import java.util.*;
 
-/** §5.4 L4: the expected reference is the signed output of ACC, never rebuilt from GL. */
+/**
+ * §5.4 L4: the expected reference is the signed output of the source ledger, never rebuilt from GL.
+ */
 final class ReferenceChecks {
   private final Checks c;
 
@@ -65,7 +67,7 @@ final class ReferenceChecks {
           expected.key(),
           "ALL",
           null,
-          "接口分录",
+          "来源分录",
           expected.entryId(),
           Verdict.UNVERIFIABLE);
       return;

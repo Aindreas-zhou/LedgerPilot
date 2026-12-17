@@ -15,6 +15,7 @@ from fastapi import FastAPI, Header, HTTPException
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict
 
+from . import business
 from .scenarios import SCENARIOS, build
 
 app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
@@ -140,10 +141,19 @@ def publish(conn, req):
 
 @app.post("/simulate")
 def simulate(req: Scenario, x_internal: str = Header()):
+    if req.scenario not in SCENARIOS | business.SCENARIOS:
+        raise HTTPException(422, "未知演练场景")
+    return submit(req, x_internal)
+
+
+@app.post("/workbook")
+def workbook(req: business.Workbook, x_internal: str = Header()):
+    return submit(req, x_internal)
+
+
+def submit(req, x_internal):
     if not secrets.compare_digest(os.environ["LP_SIM_TOKEN"], x_internal):
         raise HTTPException(403)
-    if req.scenario not in SCENARIOS:
-        raise HTTPException(422, "未知演练场景")
     try:
         with psycopg.connect(
             host="127.0.0.1",
@@ -152,6 +162,10 @@ def simulate(req: Scenario, x_internal: str = Header()):
             dbname="sim_source",
             password=os.environ["LP_WRITER"],
         ) as conn:
+            if isinstance(req, business.Workbook):
+                return business.upload(conn, req)
+            if req.scenario in business.SCENARIOS:
+                return business.publish(conn, req)
             return publish(conn, req)
     except (FileExistsError, psycopg.errors.UniqueViolation):
         raise HTTPException(409, "该版本已生成") from None

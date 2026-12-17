@@ -1,307 +1,562 @@
 <script setup lang="ts">
-import { time } from "../../common/format";
-import { computed, onMounted, onUnmounted, ref } from "vue";
+import { computed, onMounted, onUnmounted, ref, watch } from "vue";
+import {
+  Search,
+  Plus,
+  ArrowRight,
+  Document,
+  Grid,
+  Reading,
+} from "@element-plus/icons-vue";
+import { ElMessage } from "element-plus";
 import { api } from "../../common/http";
 import { useWorkspace } from "../../common/store";
-import Badge from "../../common/Badge.vue";
-const store = useWorkspace(),
-  title = ref(""),
-  content = ref(""),
+import DocumentReader from "./DocumentReader.vue";
+import KnowledgeDraft from "./KnowledgeDraft.vue";
+import {
+  type DocumentRow,
+  displayTitle,
+  formatOf,
+  isSheet,
+  indexNames,
+  scopeNames,
+  snippet,
+  stateNames,
+  today,
+} from "./library";
+const store = useWorkspace();
+const catalog = ref<DocumentRow[]>([]),
+  hits = ref<DocumentRow[]>(),
+  opened = ref<DocumentRow>();
+const drafting = ref(false),
+  loading = ref(false),
+  failed = ref(false),
   term = ref(""),
-  items = ref<any[]>([]),
-  scope = ref("ALL"),
-  share = ref(store.who === "KB-REVIEW");
-const isReviewer = store.who === "KB-REVIEW";
-const review = computed(
-  () => isReviewer && (store.page === "knowledge" || share.value),
+  date = ref(today()),
+  scope = ref(""),
+  kind = ref(""),
+  state = ref(""),
+  page = ref(1);
+const editor = store.who === "KB",
+  reviewer = store.who === "KB-REVIEW";
+const pageSize = 8;
+let searching = false;
+let generation = 0,
+  timer: number | undefined;
+const filtered = computed(() => {
+  const q = term.value.trim().toLowerCase();
+  return (hits.value || catalog.value).filter(
+    (d) =>
+      (!scope.value || scope.value === d.scope) &&
+      (!state.value || state.value === d.state) &&
+      (!kind.value || (kind.value === "sheet" ? isSheet(d) : !isSheet(d))) &&
+      (hits.value ||
+        !q ||
+        d.title.toLowerCase().includes(q) ||
+        d.body.content.toLowerCase().includes(q)),
+  );
+});
+const pageRows = computed(() =>
+  filtered.value.slice((page.value - 1) * pageSize, page.value * pageSize),
 );
-const personal = computed(() => store.page === "memory" && !share.value);
-const path = computed(() =>
-  store.page === "knowledge"
-    ? "knowledge/versions"
-    : personal.value
-      ? "memories"
-      : "experiences",
+const pending = computed(
+  () => catalog.value.filter((d) => d.state === "PENDING").length,
 );
-const attachmentId = ref<string>();
-const workbookExtract = ref<{ included: string[]; omitted: string[] }>();
-const auto = ref(true),
-  metadata = ref<Record<string, any>>({}),
-  asOf = ref(""),
-  validTo = ref("");
-const validFrom = ref(
-  new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Shanghai" }).format(
-    new Date(),
-  ),
+const choices = computed(() =>
+  Array.from(new Set(catalog.value.map((d) => d.scope))),
 );
-const indexLabels: Record<string, string> = {
-  QUEUED: "等待建立索引",
-  RUNNING: "正在建立索引",
-  READY: "索引可用",
-  FAILED: "索引暂不可用，系统会重试",
-};
-let poll: ReturnType<typeof setTimeout> | undefined;
-let active = true;
-function refreshIndexStatus() {
-  clearTimeout(poll);
-  if (
-    active &&
-    !term.value &&
-    !personal.value &&
-    items.value.some((item) =>
-      ["QUEUED", "RUNNING", "FAILED"].includes(item.body.indexState),
+function reset() {
+  term.value = "";
+  kind.value = "";
+  scope.value = "";
+  state.value = "";
+  date.value = today();
+  hits.value = undefined;
+  page.value = 1;
+}
+watch([scope, state, kind], () => (page.value = 1));
+watch(
+  [term, date],
+  () => {
+    hits.value = undefined;
+    page.value = 1;
+    if (searching) {
+      searching = false;
+      generation++;
+      loading.value = false;
+    }
+  },
+  { flush: "sync" },
+);
+async function load(silent = false) {
+  const id = ++generation;
+  clearTimeout(timer);
+  if (!silent) loading.value = true;
+  try {
+    const list = await api<DocumentRow[]>("knowledge/versions");
+    if (id !== generation) return;
+    catalog.value = list.sort(
+      (a, b) =>
+        Number(b.state === "PENDING") - Number(a.state === "PENDING") ||
+        b.updatedAt.localeCompare(a.updatedAt),
+    );
+    failed.value = false;
+    if (
+      list.some(
+        (d) =>
+          ["QUEUED", "RUNNING"].includes(d.body.indexState || "") ||
+          d.body.workbookState === "QUEUED",
+      )
     )
-  ) {
-    poll = setTimeout(() => {
-      if (active && !term.value) void load().catch(() => {});
-    }, 3000);
+      timer = window.setTimeout(() => load(true), 4500);
+  } catch {
+    if (id === generation) failed.value = true;
+  } finally {
+    if (id === generation) loading.value = false;
   }
-}
-async function load() {
-  const current = path.value;
-  const result = await api(current);
-  if (active && current === path.value) {
-    items.value = result;
-    refreshIndexStatus();
-  }
-  if (personal.value) auto.value = (await api("me/preferences")).autoMemory;
-}
-async function preference() {
-  auto.value = (
-    await api("me/preferences", { autoMemory: !auto.value }, "PATCH")
-  ).autoMemory;
-}
-async function editMemory(m: any) {
-  const text = window.prompt(
-    "修改后暂停使用，待你重新确认后生效",
-    m.body.content,
-  );
-  if (!text?.trim()) return;
-  await api(
-    "memories/" + m.id,
-    { title: m.title, content: text },
-    "PATCH",
-    m.rev,
-  );
-  await load();
-}
-async function showMeta(id: string) {
-  metadata.value[id] = (await api("memories/" + id)).retention;
-}
-async function extract(event: Event) {
-  const el = event.target as HTMLInputElement,
-    file = el.files?.[0];
-  if (!file) return;
-  const fd = new FormData();
-  fd.append("file", file);
-  const result = await api("knowledge/extract", fd);
-  title.value = result.fileName;
-  attachmentId.value = result.attachmentId;
-  workbookExtract.value = result.includedSheets
-    ? {
-        included: result.includedSheets,
-        omitted: result.omittedSheets || [],
-      }
-    : undefined;
-  content.value = result.content;
-  el.value = "";
-}
-async function save() {
-  const draft = { title: title.value, content: content.value };
-  await api(
-    path.value,
-    personal.value
-      ? draft
-      : {
-          ...draft,
-          scope: scope.value,
-          validFrom: validFrom.value,
-          validTo: validTo.value || null,
-          ...(store.page === "knowledge" && attachmentId.value
-            ? { attachmentId: attachmentId.value }
-            : {}),
-        },
-  );
-  content.value = "";
-  title.value = "";
-  attachmentId.value = undefined;
-  workbookExtract.value = undefined;
-  await load();
-}
-async function action(item: any, decision: string) {
-  const route = path.value + "/" + item.id;
-  if (decision === "delete") await api(route, undefined, "DELETE");
-  else if (decision === "confirm")
-    await api(route + "/confirm", {}, "POST", item.rev);
-  else {
-    const reason = window.prompt("请填写审核意见");
-    if (!reason) return;
-    await api(route + "/review", { decision, reason }, "POST", item.rev);
-  }
-  await load();
 }
 async function search() {
-  if (!term.value) return load();
-  items.value = await api("knowledge/search", {
-    question: term.value,
-    asOf: asOf.value || null,
-  });
+  if (!term.value.trim() || !store.detail || loading.value) return;
+  clearTimeout(timer);
+  const id = ++generation;
+  searching = true;
+  loading.value = true;
+  try {
+    const result = await api<DocumentRow[]>("knowledge/search", {
+      question: term.value.trim(),
+      asOf: date.value || null,
+    });
+    if (generation === id) {
+      hits.value = result;
+      page.value = 1;
+    }
+  } finally {
+    if (id === generation) {
+      loading.value = false;
+      searching = false;
+    }
+  }
 }
-onMounted(load);
+async function saved(message: string) {
+  opened.value = undefined;
+  drafting.value = false;
+  reset();
+  ElMessage.success(message);
+  await load();
+}
+onMounted(() => load());
 onUnmounted(() => {
-  active = false;
-  clearTimeout(poll);
+  generation++;
+  clearTimeout(timer);
 });
 </script>
 <template>
-  <div class="stack">
-    <div class="row" v-if="store.page === 'memory'">
-      <button
-        :class="{ primary: !share }"
-        @click="
-          () => {
-            share = false;
-            load();
-          }
-        "
-      >
-        个人记忆</button
-      ><button
-        v-if="store.detail || isReviewer"
-        :class="{ primary: share }"
-        @click="
-          () => {
-            share = true;
-            load();
-          }
-        "
-      >
-        共享经验
-      </button>
-      <button v-if="personal" @click="preference">
-        {{ auto ? "关闭" : "开启" }}自动记忆
-      </button>
-    </div>
-    <div class="card row" v-if="store.canRead && !personal">
-      <input
-        class="grow"
-        v-model="term"
-        @keyup.enter="search"
-        placeholder="检索有效的制度和经验"
-      /><input type="date" v-model="asOf" aria-label="制度适用日期" /><button
-        class="primary"
-        @click="search"
-      >
-        检索
-      </button>
-    </div>
-    <div
-      class="card stack"
-      v-if="
-        !review &&
-        (personal ||
-          (store.page === 'knowledge' && store.who === 'KB') ||
-          (store.page === 'memory' && store.detail))
-      "
-    >
-      <h2>
-        {{
-          personal
-            ? "记录个人偏好"
-            : store.who === "KB"
-              ? "录入知识草稿"
-              : "提交脱敏经验"
-        }}
-      </h2>
-      <label v-if="store.page === 'knowledge' && store.who === 'KB'"
-        >从文档提取草稿，核对正文后提交审核
-        <input
-          type="file"
-          :disabled="Boolean(content)"
-          accept=".csv,.docx,.pdf,.xlsx"
-          @change="extract"
-      /></label>
-      <div v-if="workbookExtract">
-        <p>已提取为知识草稿　{{ workbookExtract.included.join("、") }}</p>
-        <p v-if="workbookExtract.omitted.length">
-          未纳入草稿的工作表　{{
-            workbookExtract.omitted.join("、")
-          }}。工作簿原件保留完整，逐笔记录可在「文件分析」中查看。
-        </p>
-      </div>
-      <input v-model="title" maxlength="150" placeholder="标题" /><textarea
-        v-model="content"
-        placeholder="仅限非敏感内容"
-      ></textarea>
-      <div class="row" v-if="!personal">
-        <label>生效日 <input type="date" v-model="validFrom" /></label
-        ><label>失效日（可选） <input type="date" v-model="validTo" /></label>
-      </div>
-      <div class="row">
-        <select v-if="!personal" v-model="scope">
-          <option value="ALL">企业公共</option>
-          <option v-if="store.session?.org !== 'GZ'" value="SZ">
-            深圳部门
-          </option>
-          <option v-if="store.session?.org !== 'SZ'" value="GZ">
-            广州部门
-          </option>
-        </select>
-        <button class="primary" :disabled="!title || !content" @click="save">
-          {{ personal ? "保存为待确认" : "提交审核" }}
+  <div class="library">
+    <section class="kb-search">
+      <div class="between">
+        <div>
+          <h2>
+            {{
+              editor
+                ? "维护知识文档"
+                : reviewer
+                  ? "审核与发布"
+                  : "查找制度与业务资料"
+            }}
+          </h2>
+          <p>
+            {{
+              store.detail
+                ? "输入关键词筛选目录，或用完整问题检索相关段落。打开文档后可针对本文提问。"
+                : editor
+                  ? "上传或填写正文，核对适用范围和有效期后提交审核。"
+                  : "打开文档核对内容、范围和生效日期，再填写审核意见。"
+            }}
+          </p>
+        </div>
+        <button class="primary" v-if="editor" @click="drafting = true">
+          <Plus />新建文档
         </button>
       </div>
-    </div>
-    <section class="card stack" v-for="m in items" :key="m.id">
-      <div class="between">
-        <h2>{{ m.title }}</h2>
-        <div class="row">
-          <small v-if="indexLabels[m.body.indexState]">{{
-            indexLabels[m.body.indexState]
-          }}</small>
-          <Badge :value="m.state" />
-        </div>
-      </div>
-      <p>{{ m.body.content }}</p>
-      <small v-if="m.body.locator"
-        >命中位置 {{ m.body.locator }} · {{ m.body.excerpt }}</small
-      >
-      <div class="between">
-        <small>{{ m.scope }} · v{{ m.rev }} · {{ m.id.slice(0, 8) }}</small>
-        <div class="row" v-if="personal">
-          <button
-            v-if="m.title !== '金额展示单位' && m.state !== 'SUPERSEDED'"
-            @click="editMemory(m)"
-          >
-            更正
+      <form @submit.prevent="search">
+        <label class="lookup"
+          ><Search class="icon" /><input
+            type="search"
+            aria-label="搜索知识库"
+            v-model="term"
+            maxlength="500"
+            :placeholder="
+              store.detail
+                ? '搜索标题、正文，试试「差旅报销有哪些要求？」'
+                : '搜索标题或正文'
+            "
+        /></label>
+        <template v-if="store.detail">
+          <label class="date"
+            >适用日期<input
+              type="date"
+              v-model="date"
+              aria-label="检索适用日期"
+          /></label>
+          <button class="primary" :disabled="loading || !term.trim()">
+            语义检索
           </button>
-          <button class="link" @click="showMeta(m.id)">查看有效期</button
-          ><button v-if="m.state === 'PENDING'" @click="action(m, 'confirm')">
-            确认记忆</button
-          ><button class="danger" @click="action(m, 'delete')">删除</button>
-        </div>
-        <div class="row" v-if="review">
-          <template v-if="m.state === 'PENDING'"
-            ><button class="primary" @click="action(m, 'PUBLISHED')">
-              通过</button
-            ><button @click="action(m, 'REJECTED')">驳回</button></template
-          >
-          <button v-if="m.state === 'PUBLISHED'" @click="action(m, 'REVOKED')">
-            撤销
-          </button>
-        </div>
-      </div>
-      <small v-if="personal && metadata[m.id]"
-        >{{ m.body.origin || "个人设置" }} · 仅本人 ·
-        {{ time(metadata[m.id].expires_at) }} 到期</small
-      >
-      <small v-if="!personal"
-        >{{ m.body.validFrom }} 生效 ·
-        {{
-          m.body.validTo ? m.body.validTo + " 失效" : "未设置失效日期"
-        }}</small
+        </template>
+      </form>
+      <small v-if="store.detail && date && date !== today()"
+        >适用日期仅用于语义检索。目录显示当前有效文档。</small
       >
     </section>
-    <p v-if="!items.length" class="empty card">暂无可见内容</p>
+    <section class="catalog">
+      <div class="toolbar">
+        <div class="kinds">
+          <button
+            v-for="(v, k) in { '': '全部', doc: '文档', sheet: '表格' }"
+            :key="k"
+            @click="kind = k"
+            :class="{ current: kind === k }"
+          >
+            {{ v }}
+          </button>
+        </div>
+        <select v-if="!store.detail" aria-label="发布状态" v-model="state">
+          <option value="">全部状态</option>
+          <option v-for="(s, k) in stateNames" :key="k" :value="k">
+            {{ s }}{{ k === "PENDING" ? "（" + pending + "）" : "" }}
+          </option>
+        </select>
+        <select v-if="choices.length > 1" aria-label="共享范围" v-model="scope">
+          <option value="">全部范围</option>
+          <option v-for="s in choices" :key="s" :value="s">
+            {{ scopeNames[s] }}
+          </option>
+        </select>
+        <button
+          class="link"
+          v-if="term || kind || scope || state || date !== today()"
+          @click="reset"
+        >
+          重置
+        </button>
+      </div>
+      <div class="list-info">
+        <span
+          >{{
+            hits ? "语义检索结果 · 按相关度" : term ? "关键词匹配" : "文档目录"
+          }}　{{ filtered.length }} 份</span
+        ><span v-if="!store.detail">待审核 {{ pending }} 份</span
+        ><span v-else-if="hits">适用日期 {{ date || today() }}</span>
+      </div>
+      <div class="empty" v-if="loading" role="status">
+        {{ term ? "正在检索相关段落…" : "正在读取文档目录…" }}
+      </div>
+      <div class="empty" v-else-if="failed">
+        文档目录暂不可用　<button @click="load()">重新加载</button>
+      </div>
+      <template v-else>
+        <button
+          v-for="d in pageRows"
+          :key="d.id"
+          class="doc-row"
+          @click="opened = d"
+        >
+          <span class="file" :class="{ sheet: isSheet(d) }"
+            ><component
+              :is="
+                isSheet(d) ? Grid : d.kind === 'EXPERIENCE' ? Reading : Document
+              "
+            />{{ formatOf(d) }}</span
+          >
+          <span class="body">
+            <strong>{{ displayTitle(d) }}</strong>
+            <span class="excerpt">{{ snippet(d) }}</span>
+            <small
+              >{{ scopeNames[d.scope] }}　·　v{{ d.rev }}　·　{{
+                d.body.validFrom
+              }}
+              生效{{ d.body.validTo ? " 至 " + d.body.validTo + " 前" : ""
+              }}<template v-if="d.body.locator"
+                >　·　命中 {{ d.body.locator }}</template
+              ></small
+            >
+          </span>
+          <span class="state"
+            ><span
+              :class="{
+                live: d.state === 'PUBLISHED',
+                pending: d.state === 'PENDING',
+              }"
+              >{{ stateNames[d.state] || d.state }}</span
+            >
+            <small v-if="d.body.workbookState">{{
+              d.body.workbookState === "READY" ? "工作表已入库" : "工作表导入中"
+            }}</small>
+            <small
+              v-if="
+                d.body.indexState &&
+                (!store.detail || d.body.indexState !== 'READY')
+              "
+              >{{ indexNames[d.body.indexState] }}</small
+            >
+          </span>
+          <ArrowRight />
+        </button>
+        <p class="empty" v-if="!pageRows.length">
+          {{
+            term && !hits && store.detail
+              ? "没有逐字匹配的文档。可以点击「语义检索」按含义查找。"
+              : "没有符合当前条件的资料。"
+          }}
+        </p>
+      </template>
+      <div class="pager" v-if="filtered.length > pageSize">
+        <button :disabled="page === 1" @click="page--">上一页</button
+        >{{ page }} / {{ Math.ceil(filtered.length / pageSize)
+        }}<button
+          :disabled="page * pageSize >= filtered.length"
+          @click="page++"
+        >
+          下一页
+        </button>
+      </div>
+    </section>
+    <DocumentReader
+      v-if="opened"
+      :doc="opened"
+      :as-of="hits && date ? date : today()"
+      :term="term.trim()"
+      @close="opened = undefined"
+      @reviewed="saved('审核结果已保存')"
+    />
+    <KnowledgeDraft
+      v-if="drafting"
+      @close="drafting = false"
+      @submitted="saved('已提交审核')"
+    />
   </div>
 </template>
+<style>
+.kb-dialog {
+  border: 1px solid #d9e6e9;
+  border-radius: 16px;
+  box-shadow: 0 24px 80px #0e2b4145;
+  color: var(--ink);
+  max-height: 93vh;
+}
+.kb-dialog::backdrop {
+  background: #0b263c73;
+}
+</style>
+<style scoped>
+.library {
+  display: grid;
+  gap: 20px;
+  grid-template-columns: minmax(0, 1fr);
+}
+.kb-search,
+.catalog {
+  background: white;
+  border: 1px solid #dce6eb;
+  border-radius: 14px;
+}
+.kb-search {
+  padding: 24px 28px;
+  background: linear-gradient(104deg, #effaf7, #f7fafa);
+  border-color: #cee5df;
+}
+.kb-search h2 {
+  font-size: 19px;
+}
+.kb-search p {
+  font-size: 13px;
+  color: #516a76;
+  margin-top: 5px;
+}
+.kb-search form,
+.lookup,
+.date,
+.toolbar,
+.kinds,
+.list-info,
+.pager {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+form {
+  margin: 16px 0 0;
+}
+.lookup,
+.date {
+  flex-direction: row;
+  color: #506979;
+  border-radius: 8px;
+  padding: 0 12px;
+  background: white;
+  border: 1px solid #cedee2;
+  flex-wrap: nowrap;
+}
+.lookup {
+  flex: 1;
+  min-width: 200px;
+}
+.lookup input,
+.date input {
+  border: 0;
+  padding: 0;
+  min-width: 0;
+  background: transparent;
+  outline: none;
+}
+.lookup input {
+  flex: 1;
+  font-size: 14px;
+}
+.lookup:focus-within,
+.date:focus-within {
+  outline: 2px solid #94c6bd;
+}
+form input,
+form button {
+  min-height: 42px;
+}
+.catalog {
+  overflow: hidden;
+}
+.toolbar {
+  padding: 12px 24px;
+  border-bottom: 1px solid var(--line);
+}
+.kinds {
+  margin-right: auto;
+  gap: 5px;
+}
+.kinds button {
+  border: 0;
+  font-size: 14px;
+  color: #526a7b;
+}
+.kinds .current {
+  background: #e3f3f0;
+  color: #00695e;
+  font-weight: 600;
+}
+.list-info,
+.pager {
+  justify-content: space-between;
+  font-size: 13px;
+  color: #5c7483;
+  padding: 13px 26px;
+  background: #f8fafb;
+}
+.pager {
+  justify-content: center;
+}
+.doc-row {
+  display: grid;
+  width: 100%;
+  grid-template-columns: 54px minmax(0, 1fr) auto 18px;
+  gap: 19px;
+  text-align: left;
+  border: 0;
+  border-radius: 0;
+  border-top: 1px solid #e5ecef;
+  padding: 22px 26px;
+  white-space: normal;
+  font-weight: 400;
+}
+.doc-row:hover {
+  background: #f5fbfa;
+}
+.file {
+  font-size: 10px;
+  font-weight: 650;
+  color: #265d9d;
+  background: #edf4ff;
+  border-radius: 10px;
+  display: grid;
+  justify-items: center;
+  gap: 6px;
+  padding: 11px 0;
+  align-self: start;
+}
+.file svg {
+  width: 24px;
+  height: 24px;
+}
+.file.sheet {
+  color: #10734c;
+  background: #e4f6ed;
+}
+.body,
+.state {
+  display: grid;
+  min-width: 0;
+  gap: 8px;
+}
+.body strong {
+  font-size: 16px;
+  overflow-wrap: anywhere;
+}
+.excerpt {
+  color: #526979;
+  font-size: 13px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.state {
+  justify-items: end;
+}
+.state span {
+  background: #eff2f4;
+  color: #456;
+  padding: 4px 9px;
+  border-radius: 6px;
+  font-size: 12px;
+}
+.state .live {
+  background: #eaf7f3;
+  color: #116b58;
+}
+.state .pending {
+  background: #fff4e0;
+  color: #875811;
+}
+.doc-row > svg {
+  color: #728993;
+}
+@media (max-width: 850px) {
+  .kb-search,
+  .toolbar,
+  .list-info {
+    padding: 14px;
+  }
+  .doc-row {
+    padding: 16px 12px;
+    grid-template-columns: 42px minmax(0, 1fr) auto;
+    gap: 10px;
+  }
+  .doc-row > svg,
+  .state small {
+    display: none;
+  }
+  .lookup {
+    flex-basis: 100%;
+  }
+  .date {
+    flex: 1;
+    gap: 6px;
+  }
+  .body strong {
+    font-size: 14px;
+  }
+  .body small {
+    line-height: 1.6;
+  }
+  .state span {
+    padding: 4px;
+  }
+}
+</style>

@@ -12,6 +12,10 @@ export type Run = {
   state: string;
   affectedCount: number;
   affectedFen: string;
+  dual?: boolean;
+  DISBURSE?: string;
+  REPAY?: string;
+  INTEREST?: string;
   principal: string;
   fee: string;
   incoming: string;
@@ -28,7 +32,13 @@ export type Run = {
 type Session = { user: string; org: string; csrf: string };
 export const useWorkspace = defineStore("workspace", () => {
   const session = ref<Session>();
-  const page = ref("overview"),
+  const monitorTarget = ref<{
+    day: string;
+    scope?: string;
+    phase?: string;
+    system?: string;
+  }>();
+  const page = ref("assistant"),
     activeTask = ref("");
   const runs = ref<Run[]>([]);
   const activeWorkbook = ref<{ assetId: string; sheetNo: number }>();
@@ -39,7 +49,11 @@ export const useWorkspace = defineStore("workspace", () => {
     ["SZ", "GZ", "HQ-INV", "HQ-SUM"].includes(who.value),
   );
   const detail = computed(() => canRead.value && who.value !== "HQ-SUM");
+  const canMonitor = computed(
+    () => detail.value || ["OPS", "SOURCE"].includes(who.value),
+  );
   function clear() {
+    monitorTarget.value = undefined;
     useAssistantSession().reset();
     session.value = undefined;
     selected.value = "";
@@ -60,7 +74,7 @@ export const useWorkspace = defineStore("workspace", () => {
     session.value = user;
     token(user.csrf);
     page.value = canRead.value
-      ? "overview"
+      ? "assistant"
       : (
           {
             SIM: "sim",
@@ -75,7 +89,6 @@ export const useWorkspace = defineStore("workspace", () => {
             AUTH: "permissions",
           } as Record<string, string>
         )[who.value] || "notices";
-    await refresh();
   }
   async function logout() {
     await api("session", undefined, "DELETE");
@@ -86,6 +99,8 @@ export const useWorkspace = defineStore("workspace", () => {
     who,
     page,
     activeTask,
+    canMonitor,
+    monitorTarget,
     activeWorkbook,
     runs,
     run,

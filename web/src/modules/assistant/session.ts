@@ -3,12 +3,89 @@ import { computed, ref } from "vue";
 import { api } from "../../common/http";
 
 type Issue = { key: string; code: string; rule: string };
+export type Loan = {
+  version: string;
+  revision: number;
+  file: string;
+  sheet: string;
+  sourceRow: number;
+  customer: string;
+  name: string;
+  application: string;
+  product: string;
+  amount: string;
+  submitted: string;
+  status: string;
+  branch: string;
+  channel: string;
+  term: string;
+  purpose: string;
+  reason: string;
+  approved: string;
+};
+export type Evidence = {
+  ref: string;
+  tool: "applications" | "contracts" | "approvals";
+  file: string;
+  revision: number;
+  sheet: string;
+  sourceRow: number;
+  application: string;
+  contract?: string;
+  version: string;
+  customer?: string;
+  name?: string;
+  product?: string;
+  amount?: string;
+  approved?: string;
+  method?: string;
+  term?: string;
+  rate?: string;
+  branch?: string;
+  status?: string;
+  start?: string;
+  due?: string;
+  node?: string;
+  opinion?: string;
+  decision?: string;
+  time?: string;
+};
+export type Choice = {
+  kind:
+    | "customer"
+    | "identifier"
+    | "metric"
+    | "clarify"
+    | "contract"
+    | "record";
+  prompt?: string;
+  title: string;
+  options?: string[];
+};
+export type MemoryUpdate = {
+  id: string;
+  rev: number;
+  title: string;
+  content: string;
+  state: string;
+  category: string;
+  origin: string;
+};
 type Message = {
   id: string;
   body: {
     question: string;
     answer: string;
+    memoryUpdates?: MemoryUpdate[];
+    memoryTitles?: string[];
+    recalledMemories?: string[];
+    memoryModel?: string;
+    memoryRequestId?: string;
+    learningUnavailable?: boolean;
+    pastChat?: string;
     dataLabel?: string;
+    applications?: Loan[];
+    choice?: Choice;
     issues?: Issue[];
     taskId?: string;
     runId?: string;
@@ -22,6 +99,10 @@ type Message = {
     intentModel?: string;
     intentRequestId?: string;
     replyModel?: string;
+    replyRequestId?: string;
+    reactSteps?: { label: string; count: number; requestId: string }[];
+    loanEvidence?: Evidence[];
+    loanRefs?: string[];
     replyMode?: string;
     rag?: {
       model?: string;
@@ -68,6 +149,8 @@ export const useAssistantSession = defineStore("assistant-session", () => {
   const chats = ref<Chat[]>([]);
   const history = ref<Message[]>([]);
   const busy = ref(false);
+  const newChoice = ref("");
+  const selections = ref<Record<string, string>>({});
   const term = ref("");
   const favorite = ref(false);
   const drafts = ref<Record<string, string>>({});
@@ -86,6 +169,8 @@ export const useAssistantSession = defineStore("assistant-session", () => {
     generation++;
     user = "";
     loaded = false;
+    newChoice.value = "";
+    selections.value = {};
     chat.value = "";
     chats.value = [];
     history.value = [];
@@ -97,6 +182,7 @@ export const useAssistantSession = defineStore("assistant-session", () => {
   }
 
   function select(id: string, rows: Message[]) {
+    newChoice.value = "";
     chat.value = id;
     history.value = rows;
     try {
@@ -122,7 +208,16 @@ export const useAssistantSession = defineStore("assistant-session", () => {
       const id = chat.value;
       if (
         id &&
-        history.value.some((message) => message.body.knowledgeEvidence?.length)
+        history.value.some(
+          (message) =>
+            message.body.memoryUpdates?.length ||
+            message.body.recalledMemories ||
+            message.body.memoryTitles ||
+            message.body.pastChat ||
+            message.body.loanEvidence?.length ||
+            message.body.knowledgeEvidence?.length ||
+            message.body.applications?.length,
+        )
       ) {
         const owner = generation;
         busy.value = true;
@@ -140,7 +235,7 @@ export const useAssistantSession = defineStore("assistant-session", () => {
     try {
       await reload();
       if (owner !== generation) return;
-      const id = restore(account) ?? chats.value[0]?.id ?? "";
+      const id = restore(account) ?? "";
       const available = chats.value.some((c) => c.id === id);
       const rows = available ? await api<Message[]>("conversations/" + id) : [];
       if (owner !== generation) return;
@@ -178,10 +273,19 @@ export const useAssistantSession = defineStore("assistant-session", () => {
         drafts.value[id] = text;
         select(id, []);
       }
+      const prior = history.value.at(-1);
       const message = await api<Message>("conversations/" + id + "/messages", {
         text,
+        loanSelection: prior?.body.applications?.length
+          ? selections.value[prior.id]
+          : undefined,
       });
       if (owner !== generation) return;
+      newChoice.value =
+        message.body.choice ||
+        message.body.memoryUpdates?.some((m) => m.state === "PENDING")
+          ? message.id
+          : "";
       history.value.push(message);
       delete drafts.value[id];
       scrollPositions.delete(id);
@@ -189,6 +293,14 @@ export const useAssistantSession = defineStore("assistant-session", () => {
     } finally {
       if (owner === generation) busy.value = false;
     }
+  }
+
+  async function refreshHistory() {
+    const owner = generation,
+      id = chat.value;
+    if (!id) return;
+    const messages = await api<Message[]>("conversations/" + id);
+    if (owner === generation && id === chat.value) history.value = messages;
   }
 
   async function remove() {
@@ -231,6 +343,9 @@ export const useAssistantSession = defineStore("assistant-session", () => {
     send,
     remove,
     recordScroll,
+    refreshHistory,
+    newChoice,
+    selections,
     savedScroll,
   };
 });

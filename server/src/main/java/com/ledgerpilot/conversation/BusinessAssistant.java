@@ -4,9 +4,12 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.ledgerpilot.agent.AgentClient;
 import com.ledgerpilot.common.Documents;
 import com.ledgerpilot.common.Problem;
+import com.ledgerpilot.files.LoanApplications;
+import com.ledgerpilot.files.LoanRequest;
 import com.ledgerpilot.files.WorkbookAssistant;
 import com.ledgerpilot.knowledge.KnowledgeAnswer;
 import com.ledgerpilot.memory.MemoryApi;
+import com.ledgerpilot.memory.MemoryLearning;
 import com.ledgerpilot.query.Published;
 import com.ledgerpilot.query.RunStore;
 import com.ledgerpilot.query.TraceService;
@@ -26,12 +29,13 @@ import org.springframework.stereotype.Service;
 final class BusinessAssistant {
   private static final Pattern ISO_DAY = Pattern.compile("(?<!\\d)\\d{4}-\\d{2}-\\d{2}(?!\\d)");
   private static final Pattern RELATIVE_DAY = Pattern.compile("今天|今日|昨天|昨日|前天");
-  private static final Pattern UNSUPPORTED_PERIOD =
+  static final Pattern UNSUPPORTED_PERIOD =
       Pattern.compile("上周|本周|这周|上月|本月|个月|上季度|本季度|今年|去年|最近\\s*[0-9一二三四五六七八九十]+\\s*天");
   private static final Map<String, String> BRANCHES =
       Map.of("ALL", "授权全行", "SZ", "深圳分行", "GZ", "广州分行");
 
   private final Access access;
+  private final MonitorQuestion monitor;
   private final RunStore runs;
   private final TraceService trace;
   private final AgentClient agent;
@@ -41,9 +45,14 @@ final class BusinessAssistant {
   private final AssistantMemory assistantMemory;
   private final ConversationReply replies;
   private final WorkbookAssistant workbook;
+  private final LoanApplications loans;
+  private final ReadOnlyAgent readAgent;
+  private final ConversationMemory personal;
+  private final MemoryLearning learning;
 
   BusinessAssistant(
       Access access,
+      MonitorQuestion monitor,
       RunStore runs,
       TraceService trace,
       AgentClient agent,
@@ -52,7 +61,16 @@ final class BusinessAssistant {
       InvestigationRequest investigation,
       AssistantMemory assistantMemory,
       ConversationReply replies,
-      WorkbookAssistant workbook) {
+      WorkbookAssistant workbook,
+      LoanApplications loans,
+      ReadOnlyAgent readAgent,
+      ConversationMemory personal,
+      MemoryLearning learning) {
+    this.monitor = monitor;
+    this.learning = learning;
+    this.personal = personal;
+    this.readAgent = readAgent;
+    this.loans = loans;
     this.workbook = workbook;
     this.access = access;
     this.runs = runs;
@@ -66,16 +84,118 @@ final class BusinessAssistant {
   }
 
   String answer(
-      String q, UUID requestedRun, List<Documents.Item> history, Map<String, Object> body) {
+      UUID chatId,
+      String q,
+      UUID requestedRun,
+      String loanSelection,
+      List<Documents.Item> history,
+      Map<String, Object> body) {
     if (q.matches("^(?:请|帮我|请帮我)?(?:执行)?(?:重跑|补账|调账|重新过账).*"))
       return "需要重跑或调账时，请联系原业务系统专业人员。你可以用助手查询获授权的业务数据。";
-    var context = ConversationContext.from(history);
+    var direct = personal.direct(chatId, q, history, body);
+    if (direct.isPresent()) return direct.get();
+    history = personal.forContext(history.stream().map(loans::project).toList());
+    if (!history.isEmpty()
+        && history.getFirst().body().path("choice").path("kind").asText().equals("identifier")
+        && q.matches("(?:没有|不知道|不清楚|算了|没有其他信息|都不知道)[。！!]?"))
+      return "已跳过本次查询。之后提供姓名、客户号或申请编号任一项就可以继续。";
+    var context = ConversationContext.from(history, personal.profile(q, body));
     var plan = plan(q, context, body);
     var actions =
         context.pointsToChatExport(q) ? List.of(BusinessIntent.EXPORT_CHAT) : plan.actions();
+    // §5.6. Only recover a grounded, read-only lookup if planning failed or asked unnecessarily.
+    boolean uncertain =
+        actions.size() == 1
+            && (actions.contains(BusinessIntent.CLARIFY) || !body.containsKey("intentModel"));
+    if (uncertain
+        && (q.matches("(?i).*(?:LC[0-9]{3,}|先息后本|等额本金|等额本息|贷款合同).*")
+            || (q.matches(".*(?:去查吧|没有|执行吧|继续查).*")
+                && !history.isEmpty()
+                && history.getFirst().body().path("question").asText().contains("合同")))) {
+      actions = List.of(BusinessIntent.LOAN_CONTRACTS);
+    }
+    if (uncertain
+        && Set.of(
+                BusinessIntent.CLARIFY,
+                BusinessIntent.DETAIL,
+                BusinessIntent.CHAT,
+                BusinessIntent.WORKBOOK_QUERY,
+                BusinessIntent.KNOWLEDGE)
+            .contains(actions.getFirst())
+        && !q.matches(".*(?:个人文件|本人上传|刚上传|个人工作簿).*")
+        && (LoanRequest.explicit(q)
+            || LoanRequest.continues(q, history)
+            || (actions.getFirst() == BusinessIntent.CLARIFY
+                && q.matches(
+                    ".*(?:帮我|我要|想|请)?(?:查|找|查看|查询|调出)(?:一下)?(?:贷款|借款|信贷)申请(?:资料|记录)?[。？?]?")))) {
+      actions = List.of(BusinessIntent.LOAN_APPLICATIONS);
+    }
+    // If the model requests clarification about a prior result, offer the actual rows
+    // from that conversation instead of asking the user to retype an identifier.
+    if (actions.equals(List.of(BusinessIntent.CLARIFY))
+        && !history.isEmpty()
+        && q.matches(".*(?:这笔|那笔|该笔|这份|那份|上一笔|第一笔).*")
+        && !history.getFirst().body().path("loanEvidence").isEmpty()) {
+      actions =
+          List.of(
+              q.contains("合同") && !q.matches(".*(?:审批|申请|降额).*")
+                  ? BusinessIntent.LOAN_CONTRACTS
+                  : BusinessIntent.LOAN_APPLICATIONS);
+    }
+    actions = MonitorQuestion.route(q, context.resultType(), actions);
     body.put("plannedActions", actions.stream().map(Enum::name).toList());
+    if (actions.equals(List.of(BusinessIntent.RECALL))) return personal.recall(q, body);
+    if (!actions.contains(BusinessIntent.SHARE) && !actions.contains(BusinessIntent.EXPORT_CHAT)) {
+      var updates = learning.learn(chatId, q, "turn", body);
+      if (actions.size() == 1
+          && (actions.contains(BusinessIntent.PREFERENCE)
+              || actions.contains(BusinessIntent.REMEMBER)
+              || (actions.contains(BusinessIntent.CHAT) || actions.contains(BusinessIntent.CLARIFY))
+                  && !updates.isEmpty()
+                  && MemoryLearning.durable(q)
+                  && !q.matches(".*(?:帮我查|查询|解释|比较|分析|如何|为什么|怎么|举例).*"))) {
+        if (!updates.isEmpty()) {
+          body.remove("usedMemories");
+          body.put("toolSteps", List.of("归纳个人偏好并写入本人记忆"));
+          return "已记住，后续对话会按这些偏好回答。你可以随时在「记忆与经验」修改或删除。";
+        }
+        if (!memory.automatic()) return "自动记忆已关闭，本次没有写入。你可以在「记忆与经验」重新开启。";
+        if (MemoryLearning.temporary(q)) return "这次按你的要求处理，不改变长期偏好。";
+        if (!BusinessIntent.explicitPreference(q) && !AssistantMemory.privateRequest(q))
+          return "没有提取到可保存的个人偏好或经验，本轮没有写入记忆。";
+      }
+    }
     if (actions.size() == 1) {
       var action = actions.getFirst();
+      if (action == BusinessIntent.LOAN_APPLICATIONS || action == BusinessIntent.LOAN_CONTRACTS) {
+        if (!authorized(action)) return "当前账号没有信贷明细查询权限。";
+        if (q.matches(".*(?:不要查|别查|不用查|停止查询|取消查询).*")) return "已跳过查询。";
+        return readAgent.answer(
+            action == BusinessIntent.LOAN_CONTRACTS,
+            q,
+            plan.workbook(),
+            history,
+            loanSelection,
+            context,
+            body);
+      }
+      if (access.canReadData()
+          && action == BusinessIntent.CLARIFY
+          && q.matches(".*(?:手续费|交易金额|本金).*")) {
+        body.put("replyMode", "CLARIFY");
+        body.put(
+            "choice",
+            Map.of(
+                "kind",
+                "metric",
+                "title",
+                "选择查询口径",
+                "options",
+                q.contains("手续费")
+                    ? List.of("收费总额", "退费总额", "手续费净额")
+                    : List.of("转出本金", "转入本金", "净本金")));
+        return "选择一项口径即可查询。";
+      }
       if (action == BusinessIntent.EXPORT_CHAT)
         return replies.respond(
             ConversationReply.Mode.EXPORT_UNAVAILABLE,
@@ -95,26 +215,46 @@ final class BusinessAssistant {
       if (action == BusinessIntent.CLARIFY
           || (action == BusinessIntent.DETAIL
               && ResultContext.reference(q).isEmpty()
-              && ResultContext.recentResult(history).flatMap(ResultContext::singleKey).isEmpty()))
-        return replies.respond(
-            ConversationReply.Mode.CLARIFY,
-            q,
-            context,
-            List.of(),
-            "可以再说具体一点吗？告诉我你说的记录或想要完成的操作即可。",
-            body);
+              && ResultContext.recentResult(history).flatMap(ResultContext::singleKey).isEmpty())) {
+        if (!history.isEmpty()
+            && history.getFirst().body().has("choice")
+            && q.matches(".*(?:不知道|不清楚|不记得|没有|算了).*")) return "可以先跳过。之前的选择仍保留在对话中，找到线索后可随时继续。";
+        String clarification =
+            replies.respond(
+                ConversationReply.Mode.CLARIFY,
+                q,
+                context,
+                List.of(),
+                "告诉我你想查的记录或需要完成的操作即可。",
+                body);
+        if (clarification.matches("(?s).*[?？].*")
+            && (history.isEmpty() || !history.getFirst().body().has("choice"))) {
+          body.put("choice", Map.of("kind", "clarify", "title", "补充查询条件", "prompt", clarification));
+        }
+        return clarification;
+      }
     }
     var answers = new ArrayList<String>();
     var steps = new ArrayList<String>();
     for (var action : actions) {
       if (!access.current(access.user(), access.epoch())) throw Problem.denied();
       if (!authorized(action)) {
-        answers.add("当前账号无权使用这项业务工具。你仍可以查看已授权的助手能力。");
+        answers.add(
+            action == BusinessIntent.MONITOR
+                ? "当前账号没有业务系统运行监测权限，无法判断运行情况。"
+                : "当前账号无权使用这项业务工具。你仍可以查看已授权的助手能力。");
         continue;
       }
       String result =
           switch (action) {
-            case KNOWLEDGE -> knowledge(q, plan.search(), history, body);
+            case KNOWLEDGE ->
+                knowledge(
+                    q,
+                    plan.search(),
+                    history.stream().filter(ConversationContext::safeTurn).toList(),
+                    context.memories(),
+                    body);
+            case MONITOR -> monitor.answer(q, history, body);
             case WORKBOOK_QUERY -> workbook.answer(q, plan.workbook(), body);
             default -> execute(action, q, requestedRun, history, body);
           };
@@ -130,6 +270,7 @@ final class BusinessAssistant {
   }
 
   private boolean authorized(BusinessIntent action) {
+    if (action == BusinessIntent.MONITOR) return access.canMonitor();
     if (action.needsDetail()) return access.canReadDetail();
     return !action.needsData() || access.canReadData();
   }
@@ -144,7 +285,7 @@ final class BusinessAssistant {
       case HELP -> help();
       case PREFERENCE -> savePreference(q);
       case REMEMBER -> assistantMemory.remember(q);
-      case RECALL -> assistantMemory.recall();
+      case RECALL -> personal.recall(q, body);
       case SHARE -> assistantMemory.share(q);
       case CLARIFY ->
           access.canReadData()
@@ -201,7 +342,13 @@ final class BusinessAssistant {
               .orElse(null);
     var resolved = (UUID) body.get("runId");
     if (boundRun == null && prior.isEmpty() && resolved != null) boundRun = resolved;
-    var run = boundRun == null ? runs.latest(day).orElse(null) : runs.get(boundRun);
+    com.ledgerpilot.query.Published run;
+    try {
+      run = boundRun == null ? runs.latest(day).orElse(null) : runs.get(boundRun);
+    } catch (com.ledgerpilot.common.Problem e) {
+      if (e.status == 404 && requestedRun == null) return "先前引用的演练已清理，请选择新的业务日后查询。";
+      throw e;
+    }
     if (run == null) return day == null ? "当前还没有已发布的对账结果。有结果后我可以查询账务金额和差异。" : day + " 暂无已发布的对账结果。";
     body.put("runId", run.id());
     body.put("org", org);
@@ -260,7 +407,11 @@ final class BusinessAssistant {
           return new Plan(
               actions,
               search.isBlank() || search.length() > 500 ? q : search,
-              response.path("workbook_query"));
+              response.path(
+                  (actions.contains(BusinessIntent.LOAN_APPLICATIONS)
+                          || actions.contains(BusinessIntent.LOAN_CONTRACTS))
+                      ? "loan_query"
+                      : "workbook_query"));
         }
       }
     } catch (Problem e) {
@@ -274,18 +425,18 @@ final class BusinessAssistant {
     if (access.canReadData())
       answer.addAll(
           List.of(
-              "我可以帮你查账和看对账结果：",
-              "• 查账务金额，例如转出本金、转入本金或扣除退费后的手续费。",
-              "• 核对核心、会计接口和总账的数据是否对齐，查看有多少项差异。"));
+              "我可以帮你查账和看对账结果：", "• 查账务金额，例如转出本金、转入本金或扣除退费后的手续费。", "• 核对核心、贷款和总账的数据是否对齐，查看有多少项差异。"));
     else answer.add("我可以帮你整理个人工作习惯和经验。");
+    if (access.canMonitor()) answer.add("• 查看核心、贷款和总账系统的日间、日终运行监测和告警。");
     if (access.canReadDetail())
       answer.addAll(
           List.of(
               "• 按业务编号查看异常或追溯交易、会计分录和总账凭证。",
               "• 按你的明确要求发起异常调查，整理证据和可能原因。",
               "• 查找已发布的制度和经验，提交脱敏共享经验供审核。",
+              "• 按姓名、客户号或申请编号查贷款申请，结合审批记录说明核定金额，还可以按金额、还款方式查贷款合同。",
               "• 统计个人空间里已导入的工作表。"));
-    answer.add("• 记录你的工作习惯和个人经验，并使用你已确认的偏好。");
+    answer.add("• 回忆提问、自动归纳个人偏好与反复出现的习惯，整理工作摘要供你确认后跨会话使用。");
     return String.join("\n", answer);
   }
 
@@ -300,7 +451,11 @@ final class BusinessAssistant {
   }
 
   private String knowledge(
-      String question, String search, List<Documents.Item> history, Map<String, Object> body) {
+      String question,
+      String search,
+      List<Documents.Item> history,
+      List<String> memories,
+      Map<String, Object> body) {
     try {
       LocalDate day = requestedDay(question);
       return knowledge.answer(
@@ -308,6 +463,7 @@ final class BusinessAssistant {
           search,
           day == null ? LocalDate.now(ZoneId.of("Asia/Shanghai")) : day,
           history,
+          memories,
           body);
     } catch (DateTimeParseException ex) {
       return "请提供一个有效的制度适用日期。";
@@ -315,7 +471,7 @@ final class BusinessAssistant {
   }
 
   Documents.Item withEvidence(Documents.Item item) {
-    return knowledge.withEvidence(item);
+    return personal.project(loans.project(knowledge.withEvidence(item)));
   }
 
   private String differences(Published run, String org, Map<String, Object> body) {
@@ -328,7 +484,9 @@ final class BusinessAssistant {
               .map(f -> Map.of("key", f.key(), "code", f.code(), "rule", f.rule()))
               .toList());
     if (issues.isEmpty())
-      return run.batch().independentProof() ? "这一批账务核对没有发现差异或待确认项。" : "目前没有发现明确差异，部分归属仍缺少独立的核验依据。";
+      return run.batch().independentProof()
+          ? "这一批账务核对没有发现差异或待确认项。该结论仅限本批对账，系统运行情况需查看运行监测。"
+          : "目前没有发现明确差异，部分归属仍缺少独立的核验依据。";
     return "核对发现 " + issues.size() + " 项差异或待确认事项。" + (summaryOnly() ? "" : "你可以回复列表里的业务编号查看详情。");
   }
 
@@ -383,7 +541,7 @@ final class BusinessAssistant {
         + " 元。"
         + "可追溯到 "
         + count(linked, "receives")
-        + " 条会计接口接收记录、"
+        + " 条分录接收记录、"
         + count(linked, "entries")
         + " 条会计分录、"
         + count(linked, "lines")
@@ -413,7 +571,9 @@ final class BusinessAssistant {
       var ids = ResultContext.ids(run, org, intent.name());
       body.put("rowIds", ids);
       body.put("metric", intent.name());
-      if (!ids.isEmpty() && !assistantMemory.prefersBriefAnswers())
+      if (!ids.isEmpty()
+          && (q.matches(".*(?:展开|详细|列出|明细).*")
+              || (!q.matches(".*(?:简短|简洁|只要结论|只要金额).*") && !assistantMemory.prefersBriefAnswers())))
         result += "\n对应交易（按编号排序）" + String.join("、", ids);
     }
     return result;
@@ -430,7 +590,7 @@ final class BusinessAssistant {
     return null;
   }
 
-  private static LocalDate requestedDay(String q) {
+  static LocalDate requestedDay(String q) {
     var iso = ISO_DAY.matcher(q);
     if (iso.find()) return LocalDate.parse(iso.group());
     var relative = RELATIVE_DAY.matcher(q);

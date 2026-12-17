@@ -22,7 +22,7 @@ final class SnapshotTable {
   Reader.Table project(UUID snapshot, String object, List<String> columns) {
     if (snapshot == null
         || object == null
-        || !Set.of("CORE", "ACC", "GL", "RECEIVE").contains(object))
+        || !Set.of("CORE", "LOAN", "ACC", "GL", "RECEIVE").contains(object))
       throw Problem.invalid("请选择已发布快照与对象");
     var raw = api.exportRows(new BusinessApi.Query(snapshot, null, object, null, null));
     JsonNode rows = Json.MAPPER.valueToTree(raw);

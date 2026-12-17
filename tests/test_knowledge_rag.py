@@ -45,9 +45,17 @@ def test_original_file_and_grounded_mixed_answer():
             assert all(d["id"] != item["id"] for d in search(gz))
             assert sz.get(url + "/attachment").content == fixture
             assert gz.get(url + "/attachment").status_code == 404
+            def ask_document(user, rev="2"):
+                return user.post(url + "/ask", json={"question": "退费前核对什么？"},
+                                 headers={"If-Match": rev}, timeout=60)
+            assert ask_document(gz).status_code == 404
+            assert ask_document(sz, "1").status_code == 409
             if not data(sz.get("agent/health"))["configured"]:
                 pytest.skip("需要已授权的模型密钥验证生成答案")
 
+            single = data(ask_document(sz))
+            assert single["knowledgeEvidence"]
+            assert all(e["title"] == name for e in single["knowledgeEvidence"])
             body = data(sz.post(chat_url + "/messages", json={
                 "text": "按蓝杉手续费退费规定，退费前核对什么？顺便查询本批退费总额。"
             }))["body"]
@@ -88,6 +96,26 @@ def test_original_file_and_grounded_mixed_answer():
                 revoke()
             sz.delete(chat_url)
 
+
+
+def test_document_answer_rejects_foreign_citations_on_both_attempts(monkeypatch):
+    from agent.common.gateway import Completion
+    from agent.knowledge import answer as rag
+
+    calls = []
+    def provider(payload, instructions, **kwargs):
+        calls.append(kwargs["disable_thinking"])
+        return Completion(
+            '{"claims":[{"text":"没有依据","sources":["K2"]}]}', "test", "test", 1
+        )
+
+    monkeypatch.setattr(rag, "request_completion", provider)
+    request = rag.AnswerRequest(
+        question="怎么审批？", document_only=True,
+        sources=[rag.Source(ref="K1", title="制度", locator="第一条", excerpt="由主管审批。")],
+    )
+    assert rag.generate(request) is None
+    assert calls == [False, True]
 
 
 def test_generation_sends_history_and_retrieved_passages_together(monkeypatch):

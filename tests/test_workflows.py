@@ -1,4 +1,4 @@
-"""Coverage for authorized filters, scheduling and memory revisions."""
+"""Coverage for authorized filters, retired features and memory revisions."""
 
 from uuid import uuid4
 
@@ -49,22 +49,26 @@ def test_filters_and_export():
         )
 
 
-def test_scheduled_text_needs_confirmation():
+def test_retired_personal_features_are_not_registered():
     with client("SZ") as user:
-        scope = data(user.get("reconciliation/runs"))[0]["scopeId"]
-        before = data(user.get("schedules"))
+        for path in ("reports", "schedules"):
+            assert user.get(path).status_code == 404
+            assert user.post(path, json={}).status_code == 404
+        assert user.post("schedules/preview", json={}).status_code == 404
 
-        def preview(text):
-            return user.post(
-                "schedules/preview", json={"scopeId": scope, "cronOrText": text}
-            )
 
-        p = data(preview("每个业务日 08:30 查询转出本金"))
-        assert p["summary"]["plan"]["type"] == "QUERY"
-        assert p["summary"]["plan"]["recurrence"] == "BUSINESS_DAY"
-        for text in ("每天 08:30 调查异常", "每天 08:30 重跑", "每天 08:30 导出明细"):
-            assert preview(text).status_code == 422
-        assert data(user.get("schedules")) == before
+def test_today_matches_authorized_latest_monitor_versions():
+    for role in ("HQ-INV", "SZ", "GZ"):
+        with client(role) as user:
+            today = data(user.get("monitor/business/today"))
+            rows = data(user.get("monitor/business", params={"day": today["day"]}))
+            assert today["org"] == ("ALL" if role == "HQ-INV" else role)
+            if len(rows) < 100:
+                assert sum(row["alerts"] for row in rows) == sum(
+                    s["daytime"] + s["closing"] for s in today["systems"]
+                )
+    with client("AUTH") as user:
+        assert user.get("monitor/business/today").status_code == 403
 
 
 def test_memory_revision():

@@ -50,6 +50,7 @@ with eligible as materialized (
   join knowledge_parent_job j on j.version_id=c.version_id and j.generation=c.generation and j.state='READY'
   join resource r on r.id=c.version_id and r.rev=c.generation
   where r.state='PUBLISHED' and r.kind in ('KNOWLEDGE','EXPERIENCE') and r.scope in ('ALL',?)
+    and r.id=coalesce(?::uuid,r.id)
     and (r.expires_at is null or r.expires_at>now())
     and (r.body->>'validFrom')::date<=? and coalesce((r.body->>'validTo')::date,'infinity')>?
 ), scores as (
@@ -72,6 +73,11 @@ from chosen where best=1 order by score desc,sim desc,version_id,parent_ordinal 
 
   KnowledgeIndex.Result retrieve(
       String original, String search, LocalDate day, String org, int limit) {
+    return retrieve(original, search, day, org, limit, null);
+  }
+
+  KnowledgeIndex.Result retrieve(
+      String original, String search, LocalDate day, String org, int limit, UUID document) {
     var qualifiers =
         QUALIFIERS.stream().filter(q -> original.contains(q) || search.contains(q)).toList();
     var queries = new ArrayList<String>(List.of(search));
@@ -92,7 +98,7 @@ from chosen where best=1 order by score desc,sim desc,version_id,parent_ordinal 
     var scores = new LinkedHashMap<Key, Ordered>();
     var exceptionChoices = new LinkedHashMap<String, Rank>();
     for (int i = 0; i < queries.size(); i++) {
-      var children = lookup(queries.get(i), vectors.get(i), day, org);
+      var children = lookup(queries.get(i), vectors.get(i), day, org, document);
       double weight = i == 0 ? 1.0 : .82;
       if (i > 0)
         for (String qualifier : qualifiers)
@@ -128,7 +134,7 @@ from chosen where best=1 order by score desc,sim desc,version_id,parent_ordinal 
     return new KnowledgeIndex.Result(hits, "PARENT_CHILD", ranked.method);
   }
 
-  private List<Rank> lookup(String text, String vector, LocalDate day, String org) {
+  private List<Rank> lookup(String text, String vector, LocalDate day, String org, UUID document) {
     var terms = KnowledgeChunks.terms(text);
     if (terms.isEmpty()) return List.of();
     return db.query(
@@ -144,6 +150,7 @@ from chosen where best=1 order by score desc,sim desc,version_id,parent_ordinal 
                 r.getInt(9),
                 r.getInt(10)),
         org,
+        document,
         day,
         day,
         String.join(" | ", terms),

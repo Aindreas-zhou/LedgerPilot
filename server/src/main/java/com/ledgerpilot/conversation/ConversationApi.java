@@ -12,14 +12,27 @@ class ConversationApi {
   private final Documents docs;
   private final Access access;
   private final BusinessAssistant assistant;
+  private final com.ledgerpilot.memory.MemoryLearning learning;
 
-  ConversationApi(Documents docs, Access access, BusinessAssistant assistant) {
+  ConversationApi(
+      Documents docs,
+      Access access,
+      BusinessAssistant assistant,
+      com.ledgerpilot.memory.MemoryLearning learning) {
+    this.learning = learning;
     this.docs = docs;
     this.access = access;
     this.assistant = assistant;
   }
 
-  record Message(String text, UUID runId) {}
+  @PostMapping("/memory-review")
+  public Object reviewOwnHistory() {
+    var result = new LinkedHashMap<String, Object>();
+    result.put("items", learning.learn(null, "", "review", result));
+    return result;
+  }
+
+  record Message(String text, UUID runId, String loanSelection) {}
 
   @PostMapping
   Object create() {
@@ -78,11 +91,19 @@ class ConversationApi {
     var chat = check(id);
     String q = msg.text;
     if (q == null || q.isBlank() || q.length() > 500) throw Problem.invalid("请输入1–500字问题");
+    if (com.ledgerpilot.memory.MemoryGuard.sensitive(q))
+      throw Problem.invalid("请先移除凭据、联系方式或完整个人识别号码再提问");
     var body = new LinkedHashMap<String, Object>();
     body.put("question", q);
     body.put(
         "answer",
-        assistant.answer(q.strip(), msg.runId, docs.list("CHAT:" + id, access.user()), body));
+        assistant.answer(
+            id,
+            q.strip(),
+            msg.runId,
+            msg.loanSelection,
+            docs.list("CHAT:" + id, access.user()),
+            body));
     if (!access.current(access.user(), access.epoch())) throw Problem.denied();
     if ("新会话".equals(chat.title()))
       docs.update(

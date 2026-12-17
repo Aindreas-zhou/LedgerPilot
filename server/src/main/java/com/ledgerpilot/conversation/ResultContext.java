@@ -43,6 +43,7 @@ final class ResultContext {
   }
 
   static String modelContext(List<Documents.Item> history) {
+    if (!history.isEmpty() && history.getFirst().body().has("monitor")) return "MONITOR";
     return recentResult(history)
         .map(b -> b.has("issues") ? "DIFFERENCES" : b.has("rowIds") ? "TRANSACTIONS" : "DETAIL")
         .orElse("NONE");

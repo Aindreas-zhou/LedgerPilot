@@ -6,6 +6,7 @@ import java.util.regex.Pattern;
 /** §5.6. The model selects an intent from this list. Actions are authorized separately. */
 enum BusinessIntent {
   HELP,
+  MONITOR,
   DIFFERENCES,
   DETAIL,
   INVESTIGATE,
@@ -19,6 +20,8 @@ enum BusinessIntent {
   CHAT,
   EXPORT_CHAT,
   WORKBOOK_QUERY,
+  LOAN_APPLICATIONS,
+  LOAN_CONTRACTS,
   OUT_PRINCIPAL("转出本金"),
   IN_PRINCIPAL("转入本金"),
   NET_PRINCIPAL("净本金"),
@@ -82,22 +85,44 @@ enum BusinessIntent {
   }
 
   boolean needsDetail() {
-    return Set.of(DETAIL, ORDINAL, INVESTIGATE, KNOWLEDGE, SHARE, WORKBOOK_QUERY).contains(this);
+    return Set.of(
+            DETAIL,
+            ORDINAL,
+            INVESTIGATE,
+            KNOWLEDGE,
+            SHARE,
+            WORKBOOK_QUERY,
+            LOAN_APPLICATIONS,
+            LOAN_CONTRACTS)
+        .contains(this);
   }
 
   boolean exclusive() {
-    return Set.of(HELP, PREFERENCE, REMEMBER, INVESTIGATE, SHARE, CLARIFY, CHAT, EXPORT_CHAT)
+    return Set.of(
+            HELP,
+            PREFERENCE,
+            REMEMBER,
+            INVESTIGATE,
+            SHARE,
+            CLARIFY,
+            CHAT,
+            EXPORT_CHAT,
+            LOAN_APPLICATIONS,
+            LOAN_CONTRACTS)
         .contains(this);
   }
 
   String toolLabel() {
     if (label != null) return "查询" + label;
     return switch (this) {
+      case MONITOR -> "读取业务系统运行监测，按演练最新版本汇总";
       case DIFFERENCES -> "读取账务核对结果";
       case DETAIL -> "定位业务来源及证据";
       case ORDINAL -> "定位上一次查询的明细";
       case INVESTIGATE -> "发起只读取证调查";
       case KNOWLEDGE -> "检索已发布的制度和经验";
+      case LOAN_CONTRACTS -> "按授权机构查询贷款合同";
+      case LOAN_APPLICATIONS -> "按授权机构检索企业知识库中的贷款申请";
       case WORKBOOK_QUERY -> "查询本人导入的工作表";
       case PREFERENCE -> "处理金额展示偏好";
       case REMEMBER -> "生成个人记忆";
@@ -123,6 +148,7 @@ enum BusinessIntent {
     if (AssistantMemory.privateRequest(question)) return REMEMBER;
     if (AssistantMemory.sharedRequest(question)) return SHARE;
     if (question.matches(".*(?:查看|记得|记住了|有哪些|什么).*(?:我的工作习惯|个人记忆|个人经验|我的偏好).*")) return RECALL;
+    if (MonitorQuestion.direct(question)) return MONITOR;
     if (ResultContext.followUp(question)) return ORDINAL;
     if (hasContext
         && (ResultContext.bareReference(question) || question.matches(".*(?:这笔|这条|那笔|那条).*")))
