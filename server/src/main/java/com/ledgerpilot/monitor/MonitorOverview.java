@@ -26,7 +26,18 @@ public class MonitorOverview {
       String cause) {}
 
   public record Result(
-      LocalDate day, int scopes, int frames, int days, int ends, List<Finding> findings) {}
+      LocalDate day,
+      int scopes,
+      int frames,
+      int days,
+      int ends,
+      List<Finding> findings,
+      Map<UUID, Integer> versions) {
+    public Result(
+        LocalDate day, int scopes, int frames, int days, int ends, List<Finding> findings) {
+      this(day, scopes, frames, days, ends, findings, Map.of());
+    }
+  }
 
   // One snapshot for coverage, exact counts and the bounded list. Pick the revision BEFORE
   // filtering: a corrected END-only delivery must not resurrect an earlier DAY incident.
@@ -56,6 +67,8 @@ public class MonitorOverview {
 , totals as (
   select (select max(day) from latest) as day, (select count(*) from latest) as scopes,
     (select count(*) from visible) as frames,
+    (select jsonb_object_agg(scope_id::text,revision)
+     from (select distinct scope_id,revision from visible) authorized) as versions,
     count(*) filter (where phase='DAY') as days, count(*) filter (where phase='END') as ends
   from hits
 )
@@ -152,6 +165,13 @@ order by i.phase,i.org,i.system_code,i.scope_id,i.finding_key limit 12
               frames = rs.getInt("frames"),
               days = rs.getInt("days"),
               ends = rs.getInt("ends");
+          var versions = new LinkedHashMap<UUID, Integer>();
+          var raw = rs.getString("versions");
+          if (raw != null)
+            com.ledgerpilot.common.Json.parse(raw)
+                .fields()
+                .forEachRemaining(
+                    e -> versions.put(UUID.fromString(e.getKey()), e.getValue().asInt()));
           var rows = new ArrayList<Finding>();
           do {
             if (rs.getString("scope") != null)
@@ -166,7 +186,8 @@ order by i.phase,i.org,i.system_code,i.scope_id,i.finding_key limit 12
                       rs.getString("business_key"),
                       rs.getString("cause")));
           } while (rs.next());
-          return new Result(day, scopes, frames, days, ends, List.copyOf(rows));
+          return new Result(
+              day, scopes, frames, days, ends, List.copyOf(rows), Map.copyOf(versions));
         });
   }
 }

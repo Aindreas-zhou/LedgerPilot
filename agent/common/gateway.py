@@ -194,8 +194,12 @@ def request_completion(
     if json_mode:
         body["response_format"] = {"type": "json_object"}
     try:
+        # TCP connect timeouts apply per address. Leave room for IPv4 fallback
+        # and generation within the caller's deadline on dual-stack hosts.
         with httpx.Client(
-            timeout=timeout, trust_env=False, follow_redirects=False
+            timeout=httpx.Timeout(timeout, connect=min(2.0, timeout)),
+            trust_env=False,
+            follow_redirects=False,
         ) as session:
             response = session.post(
                 ENDPOINT, json=body, headers={"Authorization": "Bearer " + key}

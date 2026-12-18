@@ -181,6 +181,16 @@ onMounted(async () => {
             查看来源 · {{ m.body.workbookSource.file }} /
             {{ m.body.workbookSource.sheet }}
           </button>
+          <details v-if="m.body.operationEvidence?.length">
+            <summary>查看运行与对账依据</summary>
+            <p
+              style="white-space: pre-wrap"
+              v-for="(record, n) in m.body.operationEvidence"
+              :key="n"
+            >
+              {{ record }}
+            </p>
+          </details>
           <details v-if="m.body.knowledgeEvidence?.length">
             <summary>查看制度与经验来源</summary>
             <div
@@ -188,11 +198,26 @@ onMounted(async () => {
               :key="index"
             >
               <strong
-                >{{ source.ref ? "[" + source.ref.slice(1) + "] " : ""
+                >{{
+                  source.ref
+                    ? "[" +
+                      (source.ref.startsWith("K")
+                        ? source.ref.slice(1)
+                        : source.ref) +
+                      "] "
+                    : ""
                 }}{{ source.title }}</strong
               >
               <small v-if="source.version">
                 · 第 {{ source.version }} 版 · {{ source.locator }}</small
+              >
+              <small v-if="source.asOf">
+                · {{ source.asOf }}
+                {{
+                  source.referenceOnly
+                    ? "现行参考，不能证明历史合规"
+                    : "适用制度"
+                }}</small
               >
               <p v-if="source.excerpt">{{ source.excerpt }}</p>
             </div>

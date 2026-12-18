@@ -107,7 +107,9 @@ public class CreditTools {
         || LoanRequest.explicit(q)
         || !ContractFilter.parse(q, args).empty()) return null;
     int index = args == null ? 0 : args.path("previous_index").asInt(0);
-    if (index == 0 && !q.matches(".*(?:这笔|该笔|那笔|上一笔|第一笔|它的|对应的|为什么|原因|降额|审批意见|这份|那份|他的|她的).*"))
+    if (index == 0
+        && !q.matches(
+            ".*(?:这笔|该笔|那笔|上一笔|第一笔|它的|对应的|为什么|原因|降额|审批意见|合规|符合规定|是否符合|制度依据|这份|那份|他的|她的).*"))
       return null;
     for (var message : history.stream().limit(4).toList()) {
       var b = message.body();

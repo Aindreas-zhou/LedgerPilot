@@ -33,7 +33,8 @@ record ContractFilter(
         && text.contains(raw)
         && !text.contains(raw + "万")
         && !text.contains(raw + " 万")) q = raw.replace('，', ',');
-    var money = AMOUNT.matcher(q);
+    // A date for a simultaneous monitoring query is not a contract amount.
+    var money = AMOUNT.matcher(q.replaceAll("(?<!\\d)\\d{4}-\\d{2}-\\d{2}(?!\\d)", " "));
     BigDecimal amount = null;
     if (money.find()
         && (money.group(2) != null

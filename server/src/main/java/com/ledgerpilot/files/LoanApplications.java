@@ -230,6 +230,9 @@ public class LoanApplications {
             "contractFilter",
             "loanEvidence",
             "loanRefs",
+            "policyRefs",
+            "knowledgeEvidence",
+            "operationEvidence",
             "reactSteps",
             "toolSteps",
             "replyRequestId"));

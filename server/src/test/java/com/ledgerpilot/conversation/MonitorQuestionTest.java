@@ -31,6 +31,17 @@ class MonitorQuestionTest {
     assertEquals(diff, MonitorQuestion.route("今天业务系统对账有差异吗", "MONITOR", diff));
     assertFalse(MonitorQuestion.direct("如果业务系统有异常，按制度应该怎么处理？"));
     assertFalse(MonitorQuestion.direct("当前快照有哪些异常"));
+    assertEquals(
+        List.of("GL"), MonitorQuestion.filter("贷款合同 LC000041 另查总账异常", "ALL", null).systems());
+  }
+
+  @Test
+  void reconciliationDoesNotNarrowMonitoringHours() {
+    var all = MonitorQuestion.filter("贷款系统有哪些运行异常？核对同版日终账务差异", "ALL", null);
+    assertEquals("", all.phase());
+    assertEquals(List.of("LOAN"), all.systems());
+    assertEquals("DAY", MonitorQuestion.filter("日间告警与日终对账", "ALL", null).phase());
+    assertEquals("END", MonitorQuestion.filter("日终告警与日终对账", "ALL", null).phase());
   }
 
   @Test
@@ -70,20 +81,22 @@ class MonitorQuestionTest {
       var sql = new JdbcTemplate(ds);
       sql.execute("set search_path=pg_temp,pg_catalog");
       sql.execute(
-          "create temporary table scope(id int primary key,day date,updated_at timestamp default"
-              + " now())");
+          "create temporary table scope(id uuid primary key,day date,current_revision int,state"
+              + " text,updated_at timestamp default now())");
       sql.execute(
-          "create temporary table monitor_frame(scope_id int,revision int,org text,phase"
+          "create temporary table monitor_frame(scope_id uuid,revision int,org text,phase"
               + " text,system_code text)");
       sql.execute(
-          "create temporary table monitor_incident(scope_id int,revision int,org text,phase"
+          "create temporary table monitor_incident(scope_id uuid,revision int,org text,phase"
               + " text,system_code text,finding_key text,evidence jsonb,state text,analysis"
               + " jsonb)");
       sql.execute(
-          "insert into scope(id,day) values (1,'2026-12-17'),(2,'2026-12-17'),(3,'2026-12-15')");
+          "insert into scope(id,day) select md5(n::text)::uuid,d::date from (values"
+              + " (1,'2026-12-17'),(2,'2026-12-17'),(3,'2026-12-15')) t(n,d)");
       sql.execute(
-          "insert into monitor_frame values"
-              + " (1,1,'SZ','DAY','GL'),(1,2,'SZ','END','GL'),(2,1,'GZ','DAY','CORE'),(3,1,'SZ','DAY','GL')");
+          "insert into monitor_frame select md5(n::text)::uuid,rev,org,phase,sys from (values"
+              + " (1,1,'SZ','DAY','GL'),(1,2,'SZ','END','GL'),(2,1,'GZ','DAY','CORE'),(3,1,'SZ','DAY','GL'))"
+              + " t(n,rev,org,phase,sys)");
       sql.execute(
           "insert into monitor_incident select *,"
               + " 'K',jsonb_build_object('fault',jsonb_build_object('name','告警','key','GZ-T1')),'COMPLETED',jsonb_build_object('cause','原因')"
@@ -94,11 +107,19 @@ class MonitorQuestionTest {
       var tool = new MonitorOverview(new NamedParameterJdbcTemplate(ds), auth);
       var result = tool.read(MonitorQuestion.filter("业务系统", "ALL", null), true);
       assertEquals(DAY, result.day());
+      var sz = sql.queryForObject("select md5('1')::uuid", UUID.class);
+      var gz = sql.queryForObject("select md5('2')::uuid", UUID.class);
+      assertEquals(Map.of(sz, 2, gz, 1), result.versions());
+      sql.execute(
+          "create temporary table recon_run(id uuid,scope_id uuid,revision int,snapshot"
+              + " jsonb,report jsonb,comparison jsonb,published_at timestamptz)");
+      sql.execute("insert into recon_run(scope_id,revision) values(md5('1')::uuid,1)");
+      assertTrue(new com.ledgerpilot.query.RunStore(sql).observed(result.versions()).isEmpty());
       var summary = tool.summary(DAY);
       assertEquals(2, summary.scopes());
       assertEquals(1, summary.systems().stream().mapToInt(SystemStatus::daytime).sum());
       assertEquals(
-          "2",
+          gz.toString(),
           summary.systems().stream()
               .filter(r -> r.daytime() > 0)
               .findFirst()
@@ -106,6 +127,8 @@ class MonitorQuestionTest {
               .scope());
       assertTrue(tool.summary(DAY.minusDays(1)).systems().isEmpty());
       when(auth.monitorOrg()).thenReturn("SZ");
+      assertEquals(
+          Map.of(sz, 2), tool.read(MonitorQuestion.filter("深圳", "SZ", null), true).versions());
       var branch = tool.summary(DAY);
       assertEquals(1, branch.systems().size());
       assertEquals(0, branch.systems().getFirst().daytime());

@@ -27,6 +27,7 @@ class ContractFilterTest {
     assertNull(f.amount());
     assertTrue(ContractFilter.parse("AP000123", null).amount() == null);
     assertTrue(ContractFilter.parse("帮我查贷款合同", args).empty());
+    assertNull(ContractFilter.parse("查 LC000041 并核对 2026-12-18 的总账异常", null).amount());
   }
 
   @Test

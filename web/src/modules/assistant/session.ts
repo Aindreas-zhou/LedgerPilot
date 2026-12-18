@@ -100,6 +100,7 @@ type Message = {
     intentRequestId?: string;
     replyModel?: string;
     replyRequestId?: string;
+    operationEvidence?: string[];
     reactSteps?: { label: string; count: number; requestId: string }[];
     loanEvidence?: Evidence[];
     loanRefs?: string[];
@@ -116,6 +117,8 @@ type Message = {
       contextTurns?: number;
     };
     knowledgeEvidence?: {
+      asOf?: string;
+      referenceOnly?: boolean;
       title: string;
       ref?: string;
       version?: number;

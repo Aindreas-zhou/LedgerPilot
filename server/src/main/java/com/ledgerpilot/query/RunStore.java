@@ -53,6 +53,19 @@ public class RunStore {
     return (day == null ? db.query(sql, mapper) : db.query(sql, mapper, day)).stream().findFirst();
   }
 
+  // §5.9 Match the observed revision exactly. A waiting correction cannot borrow a prior run.
+  public List<Published> observed(Map<UUID, Integer> versions) {
+    if (versions.isEmpty()) return List.of();
+    return db.query(
+        QUERY
+            + """
+            join jsonb_each_text(?::jsonb) v on r.scope_id=v.key::uuid and r.revision=v.value::int
+            order by r.scope_id
+            """,
+        mapper,
+        Json.write(versions));
+  }
+
   public List<Published> recent(int limit) {
     return db.query(
         QUERY + " order by r.published_at desc,r.id limit ?", mapper, Math.min(100, limit));

@@ -58,12 +58,21 @@ final class MonitorQuestion {
   }
 
   String answer(String q, List<Documents.Item> history, Map<String, Object> body) {
+    return read(q, history, body, null, r -> {});
+  }
+
+  String read(
+      String q,
+      List<Documents.Item> history,
+      Map<String, Object> body,
+      Filter bound,
+      java.util.function.Consumer<Result> observed) {
     if (BusinessAssistant.UNSUPPORTED_PERIOD.matcher(q).find()) return "运行监测一次查一个业务日，请指定日期。";
     String allowed = access.monitorOrg();
     var previous = history.isEmpty() ? null : history.getFirst().body().get("monitor");
     Filter filter;
     try {
-      filter = filter(q, allowed, previous);
+      filter = bound == null ? filter(q, allowed, previous) : bound;
     } catch (DateTimeParseException invalid) {
       return "请提供有效的业务日期，例如 2026-12-17。";
     }
@@ -71,6 +80,7 @@ final class MonitorQuestion {
       return "当前账号仅可查看" + ORG.get(allowed) + "的运行监测。";
     boolean reason = q.matches("(?s).*(?:原因|为什么|怎么回事|分析|详情|具体情况|排查|怎么了|怎么回事儿).*");
     var result = overview.read(filter, reason);
+    observed.accept(result);
     LocalDate day = result.day() == null ? filter.day() : result.day();
     body.put(
         "monitor", new Filter(day, filter.org(), filter.systems(), filter.phase(), filter.scope()));
@@ -92,14 +102,18 @@ final class MonitorQuestion {
         q.contains("全行") || sz && gz
             ? "ALL"
             : sz ? "SZ" : gz ? "GZ" : again ? previous.path("org").asText(allowed) : allowed;
-    boolean daytime = q.contains("日间") || q.contains("白天"), end = q.contains("日终");
+    // "日终对账" describes the reconciliation run, not the monitoring window.
+    boolean daytime = q.contains("日间") || q.contains("白天");
+    boolean end = q.replaceAll("日终\\s*(?:的\\s*)?(?:对账|账务|核对)", "").contains("日终");
     String phase =
         daytime && end || q.contains("全天")
             ? ""
             : daytime ? "DAY" : end ? "END" : again ? previous.path("phase").asText() : "";
     var systems = new ArrayList<String>();
     if (q.contains("核心")) systems.add("CORE");
-    if (q.contains("贷款")) systems.add("LOAN");
+    if (q.contains("贷款系统")
+        || q.contains("贷款") && !q.matches("(?is).*(?:贷款合同|贷款申请|LC[0-9]{3,}|AP[0-9]{3,}).*"))
+      systems.add("LOAN");
     if (q.contains("总账")) systems.add("GL");
     if (systems.isEmpty() && again && !q.matches(".*(?:所有系统|哪个系统|各系统|三个系统|业务系统).*"))
       previous

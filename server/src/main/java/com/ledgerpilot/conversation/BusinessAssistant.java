@@ -94,7 +94,8 @@ final class BusinessAssistant {
       return "需要重跑或调账时，请联系原业务系统专业人员。你可以用助手查询获授权的业务数据。";
     var direct = personal.direct(chatId, q, history, body);
     if (direct.isPresent()) return direct.get();
-    history = personal.forContext(history.stream().map(loans::project).toList());
+    history =
+        personal.forContext(history.stream().map(loans::project).map(readAgent::project).toList());
     if (!history.isEmpty()
         && history.getFirst().body().path("choice").path("kind").asText().equals("identifier")
         && q.matches("(?:没有|不知道|不清楚|算了|没有其他信息|都不知道)[。！!]?"))
@@ -143,6 +144,25 @@ final class BusinessAssistant {
                   : BusinessIntent.LOAN_APPLICATIONS);
     }
     actions = MonitorQuestion.route(q, context.resultType(), actions);
+    // A policy question about a specific case must start with its authorized business record.
+    if (access.canReadDetail()
+        && Set.of(
+                BusinessIntent.KNOWLEDGE,
+                BusinessIntent.CLARIFY,
+                BusinessIntent.LOAN_APPLICATIONS,
+                BusinessIntent.LOAN_CONTRACTS,
+                BusinessIntent.MONITOR,
+                BusinessIntent.DIFFERENCES)
+            .containsAll(actions)) {
+      if (q.matches("(?is).*LC[0-9]{3,}.*")) actions = List.of(BusinessIntent.LOAN_CONTRACTS);
+      else if (q.matches("(?is).*AP[0-9]{3,}.*"))
+        actions = List.of(BusinessIntent.LOAN_APPLICATIONS);
+      else if (actions.contains(BusinessIntent.KNOWLEDGE)
+          && !history.isEmpty()
+          && history.getFirst().body().has("loanEvidence")
+          && q.matches("(?s).*(?:这笔|该笔|这份|上笔|这次审批|这次降额).*"))
+        actions = List.of(BusinessIntent.LOAN_APPLICATIONS);
+    }
     body.put("plannedActions", actions.stream().map(Enum::name).toList());
     if (actions.equals(List.of(BusinessIntent.RECALL))) return personal.recall(q, body);
     if (!actions.contains(BusinessIntent.SHARE) && !actions.contains(BusinessIntent.EXPORT_CHAT)) {
@@ -164,6 +184,25 @@ final class BusinessAssistant {
         if (!BusinessIntent.explicitPreference(q) && !AssistantMemory.privateRequest(q))
           return "没有提取到可保存的个人偏好或经验，本轮没有写入记忆。";
       }
+    }
+    if ((actions.contains(BusinessIntent.MONITOR) || actions.contains(BusinessIntent.DIFFERENCES))
+        && actions.stream()
+            .allMatch(
+                a ->
+                    Set.of(
+                                BusinessIntent.MONITOR,
+                                BusinessIntent.DIFFERENCES,
+                                BusinessIntent.KNOWLEDGE)
+                            .contains(a)
+                        && authorized(a))) {
+      boolean fromMonitor =
+          actions.contains(BusinessIntent.MONITOR)
+              && (requestedRun == null || !actions.contains(BusinessIntent.DIFFERENCES));
+      String accounting =
+          fromMonitor
+              ? null
+              : businessData(BusinessIntent.DIFFERENCES, q, requestedRun, history, body);
+      return readAgent.operations(actions, q, history, context, body, accounting);
     }
     if (actions.size() == 1) {
       var action = actions.getFirst();
@@ -435,6 +474,7 @@ final class BusinessAssistant {
               "• 按你的明确要求发起异常调查，整理证据和可能原因。",
               "• 查找已发布的制度和经验，提交脱敏共享经验供审核。",
               "• 按姓名、客户号或申请编号查贷款申请，结合审批记录说明核定金额，还可以按金额、还款方式查贷款合同。",
+              "• 根据终审日期查找对应制度，或从运行告警追查同版对账结果和处置规定。",
               "• 统计个人空间里已导入的工作表。"));
     answer.add("• 回忆提问、自动归纳个人偏好与反复出现的习惯，整理工作摘要供你确认后跨会话使用。");
     return String.join("\n", answer);
@@ -471,7 +511,7 @@ final class BusinessAssistant {
   }
 
   Documents.Item withEvidence(Documents.Item item) {
-    return personal.project(loans.project(knowledge.withEvidence(item)));
+    return personal.project(loans.project(readAgent.project(knowledge.withEvidence(item))));
   }
 
   private String differences(Published run, String org, Map<String, Object> body) {
